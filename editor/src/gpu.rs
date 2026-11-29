@@ -30,7 +30,17 @@ impl GpuCaps {
     pub fn virtual_geometry(&self) -> bool {
         self.features.contains(VIRTUAL_GEOMETRY) && (self.backend == "Vulkan" || self.backend == "Metal")
     }
+
+    /// Tessera's 32-bit fallback could run (`MeshletPlugin::fallback_wgpu_features` on the tessera branch): for cards
+    /// that can't run the full path, such as DirectX 12 ones without 64-bit texture atomics.
+    pub fn virtual_geometry_fallback(&self) -> bool {
+        self.features.contains(VIRTUAL_GEOMETRY_FALLBACK)
+    }
 }
+
+/// What Tessera's 32-bit fallback asks of the card (crates/bevy_pbr meshlet/mod.rs, `fallback_wgpu_features`).
+pub const VIRTUAL_GEOMETRY_FALLBACK: WgpuFeatures =
+    WgpuFeatures::TEXTURE_ATOMIC.union(WgpuFeatures::DEPTH_CLIP_CONTROL).union(WgpuFeatures::IMMEDIATES);
 
 /// Probes the card (`probe`), keeps the caps as a resource and logs them; returns the render settings to add.
 pub fn render_plugin(app: &mut App) -> RenderPlugin {

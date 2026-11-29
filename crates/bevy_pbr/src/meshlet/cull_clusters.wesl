@@ -76,6 +76,9 @@ fn cull_clusters(@builtin(global_invocation_id) global_invocation_id: vec3<u32>)
         let aabb_size = (screen_aabb.max.xy - screen_aabb.min.xy) * view.viewport.zw;
         sw_raster = all(aabb_size <= vec2<f32>(64.0));
     }
+    // Tessera: the 32-bit fallback has only the hardware rasterizer
+    @if(MESHLET_HARDWARE_RASTER_ONLY)
+    sw_raster = false;
 
     var buffer_slot: u32;
     if sw_raster {

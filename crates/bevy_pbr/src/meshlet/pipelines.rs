@@ -47,7 +47,11 @@ pub fn init_meshlet_pipelines(
     downsample_shaders: Res<DownsampleShaders>,
     pipeline_cache: Res<PipelineCache>,
     asset_server: Res<AssetServer>,
+    fallback: Res<super::MeshletFallback>,
 ) {
+    // Tessera: in the 32-bit fallback every cluster goes to the hardware rasterizer (the software one needs 64-bit
+    // atomics and subgroups)
+    let hardware_only = || fallback.0.then(|| "MESHLET_HARDWARE_RASTER_ONLY".into());
     let clear_visibility_buffer_bind_group_layout = resource_manager
         .clear_visibility_buffer_bind_group_layout
         .clone();
@@ -189,10 +193,13 @@ pub fn init_meshlet_pipelines(
             layout: vec![first_meshlet_cull_bind_group_layout.clone()],
             immediate_size: 4,
             shader: cull_clusters.clone(),
-            shader_defs: vec![
+            shader_defs: [
                 "MESHLET_CLUSTER_CULLING_PASS".into(),
                 "MESHLET_FIRST_CULLING_PASS".into(),
-            ],
+            ]
+            .into_iter()
+            .chain(hardware_only())
+            .collect(),
             ..default()
         }),
 
@@ -201,10 +208,13 @@ pub fn init_meshlet_pipelines(
             layout: vec![second_meshlet_cull_bind_group_layout.clone()],
             immediate_size: 4,
             shader: cull_clusters,
-            shader_defs: vec![
+            shader_defs: [
                 "MESHLET_CLUSTER_CULLING_PASS".into(),
                 "MESHLET_SECOND_CULLING_PASS".into(),
-            ],
+            ]
+            .into_iter()
+            .chain(hardware_only())
+            .collect(),
             ..default()
         }),
 

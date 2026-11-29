@@ -1,5 +1,6 @@
 //! Tessera's render check: bakes the test mesh (`tessera::test_mesh`) into a meshlet mesh, draws it with Bevy's
-//! virtual geometry and saves a screenshot. `vg-render [OUT.png] [CASE]` (default `test-output/tessera/test-mesh.png`).
+//! virtual geometry and saves a screenshot. `vg-render [OUT.png] [CASE] [fallback]` (default
+//! `test-output/tessera/test-mesh.png`; `fallback` draws with the 32-bit fallback).
 //! Exits with 2 when the card can't run virtual geometry (`GpuCaps::virtual_geometry`), 1 when the screenshot fails.
 //! CASE checks that the app keeps running, drawing no meshlet meshes, where Bevy exited: `unsupported` (the plugin is
 //! told the card can't), `msaa` (the camera has MSAA), `device` (the render device is made without 64-bit texture
@@ -162,6 +163,8 @@ fn checker_with_mips(size: u32, cell: u32) -> Image {
 fn main() -> AppExit {
     let path = PathBuf::from(std::env::args().nth(1).unwrap_or("test-output/tessera/test-mesh.png".into()));
     let case = std::env::args().nth(2).unwrap_or_default();
+    // a third argument `fallback` draws with Tessera's 32-bit fallback (so far: every cluster rasterized in hardware)
+    let fallback = std::env::args().nth(3).as_deref() == Some("fallback");
     let mut app = App::new();
     let mut render = beverly::gpu::render_plugin(&mut app);
     if case == "device" {
@@ -181,7 +184,7 @@ fn main() -> AppExit {
             primary_window: Some(Window { title: "vg-render".into(), resolution: (800, 600).into(), ..default() }),
             ..default()
         }),
-        MeshletPlugin { cluster_buffer_slots: 1 << 16, supported: caps.virtual_geometry() && case != "unsupported" },
+        MeshletPlugin { cluster_buffer_slots: 1 << 16, supported: caps.virtual_geometry() && case != "unsupported", fallback },
     ))
     .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid", targets: vec![], captured: vec![] });
     if case == "tiling" || case == "colors" || case == "uv1" {

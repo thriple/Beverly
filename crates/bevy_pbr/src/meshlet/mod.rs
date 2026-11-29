@@ -121,9 +121,19 @@ pub struct MeshletPlugin {
     /// [`MeshletPlugin::required_wgpu_features`], [`MeshletMesh`] assets and entities still load but nothing is drawn,
     /// and the app keeps running (Bevy exited). [`MeshletAvailable`] says which it is.
     pub supported: bool,
+    /// Tessera: draw with the 32-bit fallback, for cards without 64-bit texture atomics, `SHADER_INT64` or
+    /// `SUBGROUP` ([`MeshletPlugin::fallback_wgpu_features`]): every cluster through the hardware rasterizer, keeping the
+    /// LOD and the culling. Work in progress: so far the clusters only take the hardware route; the main view still
+    /// needs its 32-bit target, so don't turn this on for a card without the full features yet.
+    pub fallback: bool,
 }
 
 impl MeshletPlugin {
+    /// Tessera: what the 32-bit fallback needs of the card.
+    pub fn fallback_wgpu_features() -> WgpuFeatures {
+        WgpuFeatures::TEXTURE_ATOMIC | WgpuFeatures::DEPTH_CLIP_CONTROL | WgpuFeatures::IMMEDIATES
+    }
+
     /// [`WgpuFeatures`] required for this plugin to function.
     pub fn required_wgpu_features() -> WgpuFeatures {
         WgpuFeatures::TEXTURE_INT64_ATOMIC
@@ -171,6 +181,7 @@ impl Plugin for MeshletPlugin {
 
         // Tessera: on a card that can't draw virtual geometry, nothing on the render side is added
         render_app.insert_resource(MeshletAvailable(false));
+        render_app.insert_resource(MeshletFallback(self.fallback));
         if !self.supported {
             info!("MeshletPlugin: the graphics card can't draw virtual geometry; meshlet meshes won't be drawn.");
             return;
@@ -271,6 +282,11 @@ impl Drop for CpuTimer<'_> {
 #[derive(bevy_ecs::resource::Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MeshletAvailable(pub bool);
 
+/// Tessera: whether meshlet meshes are drawn with the 32-bit fallback ([`MeshletPlugin::fallback`]), in the render
+/// world.
+#[derive(bevy_ecs::resource::Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeshletFallback(pub bool);
+
 /// Tessera: run condition for the meshlet render systems (false without the plugin, too).
 pub(crate) fn meshlet_available(available: Option<Res<MeshletAvailable>>) -> bool {
     available.is_some_and(|available| available.0)
@@ -280,14 +296,20 @@ pub(crate) fn meshlet_available(available: Option<Res<MeshletAvailable>>) -> boo
 /// (Bevy exited) when it doesn't.
 fn check_meshlet_features(
     render_device: Res<RenderDevice>,
+    fallback: Res<MeshletFallback>,
     mut available: ResMut<MeshletAvailable>,
 ) {
     let features = render_device.features();
-    available.0 = features.contains(MeshletPlugin::required_wgpu_features());
+    let required = if fallback.0 {
+        MeshletPlugin::fallback_wgpu_features()
+    } else {
+        MeshletPlugin::required_wgpu_features()
+    };
+    available.0 = features.contains(required);
     if !available.0 {
         error!(
             "MeshletPlugin can't be used. GPU lacks support for required features: {:?}. Meshlet meshes won't be drawn.",
-            MeshletPlugin::required_wgpu_features().difference(features)
+            required.difference(features)
         );
     }
 }
