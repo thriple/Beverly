@@ -7,7 +7,8 @@ translates one to one when the real tab is built (`docs/vehicles.md`).
 ## Bookmark (2026-11-24)
 
 Where it stands: turns 1 to 5 are built and published as a private page
-(https://claude.ai/artifact/9XR7kQGiL1ggvmQJ8PDrLn, source `docs/vehicles-prototype.html`). The user found the
+(https://claude.ai/artifact/9XR7kQGiL1ggvmQJ8PDrLn, source `docs/vehicles-prototype.html`); turn 6 (2026-11-29) took
+the user's electric truck (DAE) with its hinges. The user found the
 feel good with little tweaking. Waiting on: the user's test vehicle from Prism, which needs Prism's hinges (a couple of
 Prism sessions). When it arrives: load it with *Load Prism model*, check the wheel, light and exhaust names are found,
 and tune. Open questions to bring back then: a slider for how strongly steering lessens at speed (today half at about
@@ -71,6 +72,19 @@ and tune. Open questions to bring back then: a slider for how strongly steering 
   drag), zoom (wheel), riding along with the car; back to Follow it glides into place.
 - X-ray (button or X): the body turns see-through and shows the collision box, the centre of mass and each wheel's
   suspension ray (lime on the ground, grey in the air).
+
+**Turn 6: the user's truck, hinges, electric** (built 2026-11-29)
+- *Load model* takes a DAE (SketchUp, Collada) as well as a GLB. Units and Z-up come from the file; a model lying
+  lengthwise along X is turned to face -Z (Turn around flips it).
+- Hinges: a piece named "hinge" (hinge2 ...) is a turning axis (its longest side the axis, its middle the pivot). It
+  turns the group it sits in, or, sitting loose beside the parts, the smallest named part it touches; inside a wheel
+  it is the axle. The part's name says what it does: door, hood, trunk, hatch, lid or tailgate opens with the Doors
+  action (O, or the Doors button) outward or upward; arm, suspension, link or wishbone follows its nearest wheel up
+  and down; anything else on a level axis swings like a mud flap (air and speeding up push it back).
+- Lights are also found by material name (the truck's "Headlight" and "Tail-light"). No brake lights: the tail
+  lights brighten when braking.
+- Power: Engine or Electric (Feel tab). Electric switches on at once (no cranking), pulls fully until near top speed,
+  has no exhaust (pipe, puffs and its slider go) and only a faint shiver with throttle. The prototype has no sound.
 
 **Follow-ups** (only if the 3 turns run out first):
 - A follow camera: chase with lag, looking into turns, wider at speed.
