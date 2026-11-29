@@ -85,6 +85,11 @@ and tune. Open questions to bring back then: a slider for how strongly steering 
   lights brighten when braking.
 - Power: Engine or Electric (Feel tab). Electric switches on at once (no cranking), pulls fully until near top speed,
   has no exhaust (pipe, puffs and its slider go) and only a faint shiver with throttle. The prototype has no sound.
+- Centre of mass (user, 2026-11-29): in X-ray the purple ball has arrows (in the vehicle's own directions) to drag it
+  anywhere inside the body; the Body tab has Weight height, front to back and side to side. A loaded model starts
+  with it a fifth of its height below the middle (it felt top-heavy in the middle).
+- Tail lights double as brake lights when a model has none: lamp lenses are darkened while off, tail lights glow
+  dimly, braking makes them bright with a red glow behind (it was too subtle on the truck's bright red material).
 
 **Follow-ups** (only if the 3 turns run out first):
 - A follow camera: chase with lag, looking into turns, wider at speed.
