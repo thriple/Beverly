@@ -95,7 +95,7 @@ Firm · Glued; Weight: Light · Medium · Heavy).
 ## 4. The vehicle file
 
 `vehicles/NAME.bev` (RON, plain text, like characters and sounds), loaded with the project and saved beside it. Undo
-covers it the way it covers the level (each open file keeps its own undo).
+covers it the way it covers the level (each open file keeps its own undo): see *Undo and redo* in section 11b.
 
 ```text
 Vehicle {
@@ -357,13 +357,15 @@ Most of it comes free from the setting descriptions. On top of that:
 | `get_vehicle` | Every topic's settings, sockets, rig links, signals and the parts. |
 | `new_vehicle` | Make a vehicle from a starter or a copy of another. |
 | `change_vehicle` | Change settings by label, as `change_part` does. |
-| `add_wheel`, `add_seat`, `add_light`, `add_exhaust` | Sockets at positions, with mirroring. |
+| `add_wheel`, `add_seat`, `add_light`, `add_exhaust` | Sockets at positions, with mirroring. A light or exhaust takes a position and a turn (it points along its own forward) and a kind (headlight, brake, reverse, turn signal, interior, exhaust). |
+| `change_socket`, `remove_socket` | Move, turn or remove a socket by name, as the Adjust handles do. |
 | `rig` | Make, change or remove a rig link. |
 | `add_part` with kind *Vehicle* | Place a vehicle in the Level. |
 | `drive` | While playing: set the vehicle's actions for a while (throttle, steer, brake), for checks. |
 | `get_play` | Gains the driven vehicle's state: speed, gear, RPM, power state, each wheel's contact, compression and slip, and what is under it. |
 
-Named editor actions: `vehicles.drive_it`, `vehicles.reset`, `vehicles.new`, `vehicles.mirror`.
+Named editor actions: `vehicles.drive_it`, `vehicles.reset`, `vehicles.new`, `vehicles.mirror`, `vehicles.adjust`,
+`vehicles.doors`; undo and redo are the editor's own `edit.undo` and `edit.redo`.
 
 ---
 
@@ -549,6 +551,49 @@ tab, Power, signals, the rig, Controls, Seats and Camera from this spec. What ea
 The user has these designs in mind; each gets its own planning pass first.
 
 ---
+
+## 11b. Settled in the prototype (2026-11-24 to 11-30)
+
+The playable prototype (`docs/vehicles-prototype/`, notes in its README) tried these with the user's own models.
+The tab takes them over; each line says where it goes in Beverly.
+
+- **Models:** a vehicle body comes from a GLB (Prism) or a DAE (SketchUp, Collada), used through `models-split`.
+  Units and up axis come from the file; a model lying lengthwise along X is turned to face -Z, and *Turn around*
+  flips it. Wheels are groups named wheel, tyre or tire; their positions give the axles, track and wheel size.
+- **Hinges from names:** a piece named *hinge* (hinge2 ...) is a turning axis: its longest side is the axis, its
+  middle the pivot. It turns the group it sits in, or, loose beside the parts, the smallest named part it touches;
+  inside a wheel it is the axle. The part's name says what it does: door, hood, trunk, hatch, lid or tailgate opens
+  with the *Doors* action (O); arm, suspension, link or wishbone follows the nearest wheel up and down; anything
+  else on a level axis swings (mud flaps). In Beverly these become rig links (*Rigging*) made for you on import,
+  which the user can change.
+- **Lights from names:** groups or materials named headlight, tail light, brake light or reverse light glow with
+  their signal. A model with tail lights and no brake lights uses the tail lights for both (dim, then bright).
+  Lamp lenses are darkened while off so off, tail and brake read clearly.
+- **No stand-ins on a model:** a loaded model gets no placeholder lamps or pipe; it has what it names plus what the
+  user places.
+- **Placing parts** (the right panel's *Parts*): Headlight, Brake light, Reverse light, Turn signal, Interior light,
+  Exhaust, as many as wanted. Dragged onto the vehicle, a part sits where the pointer meets the surface, facing out
+  of it (an interior light faces down); clicked, it goes to a usual spot. In Beverly they are light and exhaust
+  sockets, placed with the Place tool in the vehicle's frame.
+- **Adjust** (X; the prototype's X-ray): the body turns see-through and shows the collision box, the centre of mass
+  and each wheel's suspension ray, and each placed part shows an arrow for the way it points. Clicking a part or
+  the centre of mass selects it: arrows move it in the vehicle's own directions, rings around them turn a part,
+  Shift snaps the turn to 45°, Delete removes a part. Beverly's own move and turn handles do this in the tab.
+- **Centre of mass:** dragged in Adjust or set in Body (*Weight height*, *front to back*, *side to side*), kept
+  inside the body. A loaded model starts with it a fifth of its height below the middle (the middle felt top-heavy).
+- **Power kinds:** *Engine* (cranks, rumbles, exhaust) or *Electric* (on at once, full pull until near top speed, no
+  exhaust, a faint shiver with throttle). `Power.kind` in the file.
+- **Brakes per axle:** each axle has *Brakes* Yes or No (so front-only, back-only or any mix, for any number of
+  axles); the brake force is shared among the axles that brake. The handbrake stays on the back wheels.
+  `Axle.brakes` in the file.
+- **What the signals follow:** turn signals blink on the side you steer toward while the power is on (indicator
+  actions come with the *Lights* topic); the interior light is on while a door is open.
+- **Undo and redo:** every change to the vehicle file (panels, handles, placed parts, keys, the MCP) is one undo step
+  once it is finished, exactly as the level's: the vehicle file's fields are `Tracked`, and the tab's commit step
+  compares the file with the last step when nothing is being dragged, stores the difference as one step (as
+  `Delta::between` does for the level), and Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y and the island work as they do everywhere.
+  Opening a vehicle file or re-importing its model starts that file's history afresh. The prototype keeps whole
+  copies instead of differences.
 
 ## 12. Decisions (user, 2026-11-24)
 
