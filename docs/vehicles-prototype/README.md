@@ -7,7 +7,7 @@ translates one to one when the real tab is built (`docs/vehicles.md`).
 ## Bookmark (2026-11-24)
 
 Where it stands: turns 1 to 5 are built and published as a private page
-(https://claude.ai/artifact/9XR7kQGiL1ggvmQJ8PDrLn, source `docs/vehicles-prototype.html`); turn 6 (2026-11-29) took
+(https://claude.ai/artifact/9XR7kQGiL1ggvmQJ8PDrLn, source `docs/vehicles-prototype/` (index.html, style.css, vehicle.js, view.js, panel.js)); turn 6 (2026-11-29) took
 the user's electric truck (DAE) with its hinges. The user found the
 feel good with little tweaking. Waiting on: the user's test vehicle from Prism, which needs Prism's hinges (a couple of
 Prism sessions). When it arrives: load it with *Load Prism model*, check the wheel, light and exhaust names are found,

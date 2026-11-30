@@ -1,0 +1,79 @@
+<title>Vehicle Prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="style.css">
+
+<div id="app">
+  <div id="stage" tabindex="0" aria-label="Driving view">
+    <div id="tab">Vehicles</div>
+    <div id="top">
+      <div class="hud-row">
+        <button id="reset-pos" class="hud-btn" title="Reset position (R)">Reset</button>
+        <button id="play" class="hud-btn play"><svg viewBox="0 0 16 16" aria-hidden="true"><path id="play-icon" d="M4 2.5v11l9-5.5z"/></svg><span id="play-text">Play</span></button>
+        <button data-act="Power" class="hud-btn" title="Tap to step Off, Accessory, On. Hold to switch off.">Power</button>
+      </div>
+      <div id="readout">
+      <div class="speed"><b id="kmh">0</b><span>km/h</span></div>
+      <p id="state">Off</p>
+      <div class="chips">
+        <span class="chip" id="c-brake">Braking</span>
+        <span class="chip" id="c-rev">Reversing</span>
+        <span class="chip warn" id="c-hand">Handbrake</span>
+        <span class="chip" id="c-air">In the air</span>
+      </div>
+      <p id="hint">Press Play, then tap F twice to start the engine.</p>
+      </div>
+      <div class="hud-row view"><button id="cam" class="hud-btn" aria-pressed="false" title="Free camera: drag to orbit, right-drag to pan, wheel to zoom. Key: V">Follow camera</button></div>
+    </div>
+    <div id="dock">
+      <div id="dock-tabs" role="tablist" aria-label="Tuning"></div>
+      <div id="dock-body"></div>
+    </div>
+    <div id="pad">
+      <div><button data-act="SteerLeft">Left</button><button data-act="SteerRight">Right</button></div>
+      <div><button data-act="Power">Power</button><button data-act="Handbrake">Hand</button><button data-act="Brake">Brake</button><button data-act="Throttle">Gas</button></div>
+    </div>
+  </div>
+  <aside id="panel">
+    <h1 id="name">Runabout</h1>
+    <div>
+      <h2>Vehicle file</h2>
+      <div class="row">
+        <button id="save" class="btn">Save</button>
+        <label class="btn quiet" for="load">Load</label>
+        <input id="load" type="file" accept=".json" hidden>
+      </div>
+      <p id="file-note" class="note" hidden></p>
+    </div>
+    <div>
+      <h2>Model</h2>
+      <div class="row">
+        <label class="btn" for="glb">Load model</label>
+        <input id="glb" type="file" accept=".glb,.dae" hidden>
+        <button id="doors" class="btn quiet" aria-pressed="false" title="Open and close the doors. Key: O" hidden>Doors</button>
+        <button id="turn" class="btn" hidden>Turn around</button>
+        <button id="xray" class="btn quiet" aria-pressed="false" title="See through the body: the collision box, the centre of mass and the suspension rays. Click the centre of mass or a part to move it (arrows) and turn it (rings; Shift snaps to 45°). Key: X">Adjust</button>
+      </div>
+      <p id="model-note" class="note">A box stand-in. Load a GLB from Prism or a DAE: groups named "wheel" or "tire" become wheels and "hinge" pieces turn the part they hold or touch; "headlight", "tail light", "brake light", "reverse light" and "exhaust" (in group or material names) are used too.</p>
+    </div>
+    <div>
+      <h2>Parts</h2>
+      <div id="parts" class="row"></div>
+      <p id="part-note" class="note">Drag a part onto the vehicle (or click it). Place as many as you like.</p>
+      <div class="row"><button id="remove-part" class="btn quiet" hidden>Remove</button></div>
+    </div>
+    <details>
+      <summary>Vehicle file</summary>
+      <pre id="file"></pre>
+    </details>
+  </aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/ColladaLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/TransformControls.js"></script>
+<script src="vehicle.js"></script>
+<script src="view.js"></script>
+<script src="panel.js"></script>
