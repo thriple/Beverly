@@ -82,6 +82,7 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); 
 #dock-body { max-height: 190px; overflow-y: auto; padding: 4px 6px 0; }
 .pane { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 0 24px; }
 .pane .keys { grid-column: 1 / -1; grid-template-columns: repeat(auto-fill, minmax(140px, auto) minmax(60px, 1fr)); }
+.part { cursor: grab; }
 #xray[aria-pressed="true"], #doors[aria-pressed="true"] { background: var(--accent); color: var(--text); }
 #hint { margin: 0; padding: 6px 10px; border-radius: 8px; background: var(--glass); color: var(--text); font-size: 13px; text-align: center; }
 .hud-row { display: flex; align-items: center; gap: 8px; }
@@ -155,9 +156,15 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); 
         <input id="glb" type="file" accept=".glb,.dae" hidden>
         <button id="doors" class="btn quiet" aria-pressed="false" title="Open and close the doors. Key: O" hidden>Doors</button>
         <button id="turn" class="btn" hidden>Turn around</button>
-        <button id="xray" class="btn quiet" aria-pressed="false" title="See through the body: the collision box, the centre of mass (drag its arrows to move it) and the suspension rays. Key: X">X-ray</button>
+        <button id="xray" class="btn quiet" aria-pressed="false" title="See through the body: the collision box, the centre of mass and the suspension rays. Click the centre of mass or a part to move it (arrows) and turn it (rings; Shift snaps to 45°). Key: X">Adjust</button>
       </div>
       <p id="model-note" class="note">A box stand-in. Load a GLB from Prism or a DAE: groups named "wheel" or "tire" become wheels and "hinge" pieces turn the part they hold or touch; "headlight", "tail light", "brake light", "reverse light" and "exhaust" (in group or material names) are used too.</p>
+    </div>
+    <div>
+      <h2>Parts</h2>
+      <div id="parts" class="row"></div>
+      <p id="part-note" class="note">Drag a part onto the vehicle (or click it). Place as many as you like.</p>
+      <div class="row"><button id="remove-part" class="btn quiet" hidden>Remove</button></div>
     </div>
     <details>
       <summary>Vehicle file</summary>
@@ -220,7 +227,9 @@ const vehicle = {
     { part: "Brake lights", follows: "Braking" },
     { part: "Reverse lights", follows: "Reversing" },
     { part: "Exhaust", follows: "Running", amount: 0.5 },
+    { part: "Interior light", follows: "Doors open" },
   ],
+  extras: [],                   // placed parts: { part, at: [x, y, z] m, turn: [x, y, z] degrees }; they point along +Z
 };
 const DEFAULTS = structuredClone(vehicle);   // fills in what older files leave out
 
@@ -506,8 +515,9 @@ function buildModel() {
   buildXray(e);
 }
 
-// ---------- X-ray: see-through body with the physics drawn on top ----------
-let xray = false, xrayLines = null, rays = [], comBall = null, comHandle = null;
+// ---------- Adjust (was X-ray): see-through body with the physics drawn on top, and handles to move things ----------
+let xray = false, xrayLines = null, rays = [], comBall = null, moveHandle = null, turnHandle = null;
+let selected = null;                                           // null: the centre of mass; a number: that placed part
 function buildXray(e) {
   xrayLines = new THREE.Group(); rays = [];
   const top = (m) => Object.assign(m, { depthTest: false, transparent: true });
@@ -525,7 +535,7 @@ function buildXray(e) {
 function applyXray() {
   const inWheel = (o) => wheelMeshes.some(({ spinner }) => { for (let p = o; p; p = p.parent) if (p === spinner) return true; return false; });
   model.traverse((o) => {
-    if (!o.isMesh || o.userData.helper || inWheel(o)) return;
+    if (!o.isMesh || o.userData.helper || o.userData.extra != null || inWheel(o)) return;
     for (const m of [].concat(o.material)) {
       const s = (m.userData.solid ||= { transparent: m.transparent, opacity: m.opacity, depthWrite: m.depthWrite });
       Object.assign(m, xray ? { transparent: true, opacity: 0.15, depthWrite: false } : s);
@@ -533,7 +543,7 @@ function applyXray() {
     }
   });
   xrayLines.visible = xray;
-  if (comHandle) xray ? comHandle.attach(comBall) : comHandle.detach();
+  showSelection();
   const b = document.getElementById("xray"); if (b) b.setAttribute("aria-pressed", xray);
 }
 function drawXray() {                                          // suspension rays: lime on the ground, grey in the air
@@ -548,11 +558,30 @@ function drawXray() {                                          // suspension ray
 document.getElementById("xray").addEventListener("click", () => { xray = !xray; applyXray(); });
 addEventListener("keydown", (e) => {
   if (e.code === "KeyX" && !rebinding && !e.repeat && !Object.values(actions()).flat().includes("KeyX")) { xray = !xray; applyXray(); }
+  if ((e.code === "Delete" || e.code === "Backspace") && xray && selected != null && !rebinding) { e.preventDefault(); removePart(); }
+  if (e.key === "Shift" && turnHandle) turnHandle.setRotationSnap(Math.PI / 4);
 });
+addEventListener("keyup", (e) => { if (e.key === "Shift" && turnHandle) turnHandle.setRotationSnap(null); });
+const partNote = document.getElementById("part-note"), removeBtn = document.getElementById("remove-part");
+function showSelection() {
+  if (!moveHandle) return;
+  if (selected != null && !extraObjs[selected]) selected = null;
+  const obj = selected == null ? comBall : extraObjs[selected];
+  if (xray) moveHandle.attach(obj); else moveHandle.detach();
+  if (xray && selected != null) turnHandle.attach(obj); else turnHandle.detach();
+  const x = selected != null && vehicle.extras[selected];
+  removeBtn.hidden = !(xray && x);
+  partNote.textContent = xray && x ? `${x.part} selected: arrows move it, rings turn it (Shift snaps to 45°). Delete removes it.`
+    : xray ? "Click a part (or the purple centre of mass) to move it. Drag a part here onto the vehicle to add one."
+    : "Drag a part onto the vehicle (or click it). Place as many as you like.";
+}
+function removePart() { vehicle.extras.splice(selected, 1); selected = null; buildModel(); showFile(); }
+removeBtn.addEventListener("click", () => { removePart(); stage.focus(); });
 
 // ---------- Lights and exhaust: the model's own named pieces, or stand-ins ----------
-// signalParts[part] = { mats: [[material, on-colour, strength]], spots: [SpotLight] }; exhaustAt is in the body frame.
-let signalParts = {}, exhaustAt = V();
+// signalParts[part] = { mats: [[material, strength]], spots: [lights] }; exhaustAt = [{ at, dir }] in the body frame.
+// The box car has stand-in lamps and a pipe; a loaded model has only what it names, plus the parts placed on it.
+let signalParts = {}, exhaustAt = [];
 const ROLES = {
   "Headlights": (w) => w.includes("headlight") || w.includes("headlights") || (w.includes("head") && (w.includes("light") || w.includes("lights") || w.includes("lamp"))),
   "Tail lights": (w) => w.includes("taillight") || w.includes("taillights") || (w.includes("tail") && (w.includes("light") || w.includes("lights") || w.includes("lamp"))),
@@ -596,7 +625,7 @@ function fitSignals(e) {
       }
     } else if (role === "Brake lights" && signalParts["Tail lights"].found) {   // no brake lights: the tail lights brighten
       mats.push(...signalParts["Tail lights"].mats.map(([m]) => [m, strength]));
-    } else {
+    } else if (!prism) {                                       // the box car's own lamps
       const [xs, y, z, size] = stand[role];
       const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(colour).multiplyScalar(0.25), emissive: colour, emissiveIntensity: 0 });
       for (const x of xs) { const m = new THREE.Mesh(new THREE.BoxGeometry(...size), mat); m.position.set(x, y, z); model.add(m); }
@@ -604,25 +633,28 @@ function fitSignals(e) {
     }
     signalParts[role] = { mats, spots: [], found: !!(named[role] || byMat[role]) };
   }
-  for (const x of [-w * 0.38, w * 0.38]) {                     // braking throws a red glow behind
+  signalParts["Turn signals"] = { mats: [], spots: [] }; signalParts["Interior light"] = { mats: [], spots: [] };
+  if (!prism) for (const x of [-w * 0.38, w * 0.38]) {         // braking throws a red glow behind
     const glow = new THREE.PointLight("#ff2a1a", 0, 4, 1.5);
     glow.position.set(x, h * 0.1, l / 2 + 0.3); model.add(glow); signalParts["Brake lights"].spots.push(glow);
   }
-  for (const x of [-w * 0.32, w * 0.32]) {                     // the beams
+  if (!prism || signalParts["Headlights"].found) for (const x of [-w * 0.32, w * 0.32]) {   // the beams
     const spot = new THREE.SpotLight("#fff4d6", 0, 45, 0.42, 0.5, 1.2);
     spot.position.set(x, h * 0.1, -l / 2); spot.target.position.set(x, -h, -l / 2 - 12);
     model.add(spot, spot.target); signalParts["Headlights"].spots.push(spot);
   }
-  if (exhaustObj) exhaustAt = new THREE.Box3().setFromObject(exhaustObj).getCenter(V());
-  else if (!electric()) {
-    exhaustAt = V(-w * 0.3, -h / 2 + 0.08, l / 2 + 0.05);
+  exhaustAt = [];
+  if (exhaustObj) exhaustAt.push({ at: new THREE.Box3().setFromObject(exhaustObj).getCenter(V()), dir: V(0, 0, 1) });
+  else if (!prism && !electric()) {
+    const at = V(-w * 0.3, -h / 2 + 0.08, l / 2 + 0.05);
     const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.2, 10).rotateX(Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#8E8E95", metalness: 0.7, roughness: 0.4 }));
-    pipe.position.copy(exhaustAt).add(V(0, 0, -0.05)); model.add(pipe);
+    pipe.position.copy(at).add(V(0, 0, -0.05)); model.add(pipe); exhaustAt.push({ at, dir: V(0, 0, 1) });
   }
+  buildExtras();
   showSignals();
 }
 // Effects listen to events and read the state; they never drive the car.
-const isOn = (follows) => ({ Powered: car.power !== "Off", Running: car.power === "On", Braking: car.braking, Reversing: car.reversing }[follows] || false);
+const isOn = (follows) => ({ Powered: car.power !== "Off", Running: car.power === "On", Braking: car.braking, Reversing: car.reversing, "Doors open": doors }[follows] || false);
 function showSignals() {
   const glow = new Map();
   for (const sig of vehicle.signals) {
@@ -633,14 +665,100 @@ function showSignals() {
   }
   for (const [mat, v] of glow) mat.emissiveIntensity = v;
 }
-for (const ev of ["Power", "Braking", "Reversing"]) on(ev, showSignals);
+for (const ev of ["Power", "Braking", "Reversing", "Doors"]) on(ev, showSignals);
+
+// ---------- Parts placed on the vehicle (vehicle.extras) ----------
+// Each points along its own +Z: a lamp's face and beam, a pipe's puffs. Brake lights double as tail lights.
+const EXTRAS = {
+  "Headlight": { colour: "#fff4d6", lit: [["Headlights", 2.2]], beam: 45 },
+  "Brake light": { colour: "#ff2a1a", lit: [["Tail lights", 0.3], ["Brake lights", 2.6]], glow: ["Brake lights", 4] },
+  "Reverse light": { colour: "#ffffff", lit: [["Reverse lights", 2]], beam: 12 },
+  "Turn signal": { colour: "#ffa31a", lit: [["Turn signals", 2.6]] },
+  "Interior light": { colour: "#fff1cc", lit: [["Interior light", 1.5]], glow: ["Interior light", 3] },
+  "Exhaust": {},
+};
+let extraObjs = [], turnLamps = [];
+const LAMP = new THREE.BoxGeometry(0.2, 0.1, 0.04), DOME = new THREE.CylinderGeometry(0.1, 0.1, 0.03, 16).rotateX(Math.PI / 2);
+const PIPE = new THREE.CylinderGeometry(0.05, 0.05, 0.2, 10).rotateX(Math.PI / 2).translate(0, 0, -0.08);
+function buildExtras() {
+  extraObjs = []; turnLamps = [];
+  vehicle.extras.forEach((x, i) => {
+    const kind = EXTRAS[x.part] || {}, g = new THREE.Group();
+    g.position.fromArray(x.at); g.rotation.set(...x.turn.map((d) => d * Math.PI / 180));
+    let mesh;
+    if (x.part === "Exhaust") {
+      mesh = new THREE.Mesh(PIPE, new THREE.MeshStandardMaterial({ color: "#8E8E95", metalness: 0.7, roughness: 0.4 }));
+      exhaustAt.push({ g, at: g.position.clone(), dir: V(0, 0, 1).applyEuler(g.rotation) });
+    } else {
+      const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(kind.colour).multiplyScalar(0.25), emissive: kind.colour, emissiveIntensity: 0 });
+      mesh = new THREE.Mesh(x.part === "Interior light" ? DOME : LAMP, mat);
+      for (const [part, strength] of kind.lit) signalParts[part].mats.push([mat, strength]);
+      if (x.part === "Turn signal") turnLamps.push({ mat, left: x.at[0] < 0 });
+      if (kind.beam) {
+        const spot = new THREE.SpotLight(kind.colour, 0, kind.beam, 0.45, 0.5, 1.2);
+        spot.target.position.set(0, 0, 10); g.add(spot, spot.target); signalParts[kind.lit[0][0]].spots.push(spot);
+      }
+      if (kind.glow) {
+        const glow = new THREE.PointLight(kind.colour, 0, kind.glow[1], 1.5);
+        glow.position.set(0, 0, 0.3); g.add(glow); signalParts[kind.glow[0]].spots.push(glow);
+      }
+    }
+    mesh.castShadow = true; mesh.userData.extra = i; g.add(mesh); model.add(g); extraObjs.push(g);
+  });
+}
+// Turn signals blink on the side you steer toward while the power is on.
+function blinkSignals() {
+  const on = car.power !== "Off" && performance.now() % 800 < 400;
+  for (const t of turnLamps) t.mat.emissiveIntensity = on && (t.left ? car.steer > 0.05 : car.steer < -0.05) ? 2.6 : 0;
+}
+// Dropping a part: where the pointer meets the vehicle, facing out of the surface (an interior light faces down).
+const ray = new THREE.Raycaster();
+function pointAt(cx, cy) {
+  const b = renderer.domElement.getBoundingClientRect();
+  ray.setFromCamera({ x: (cx - b.left) / b.width * 2 - 1, y: -(cy - b.top) / b.height * 2 + 1 }, camera);
+  return ray;
+}
+function placePart(part, cx, cy) {
+  const e = effective(vehicle), [w, h, l] = e.size, back = car.rot.clone().invert();
+  let at, out;
+  if (cx != null) {
+    const solid = []; model.traverse((o) => { if (o.isMesh && !o.userData.helper && o.userData.extra == null) solid.push(o); });
+    const hit = pointAt(cx, cy).intersectObjects(solid, false).find((x) => x.face);
+    if (hit) {
+      at = model.worldToLocal(hit.point.clone());
+      out = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).applyQuaternion(back);
+      if (out.dot(ray.ray.direction.clone().applyQuaternion(back)) > 0) out.negate();   // faces seen from behind
+    }
+  }
+  if (!at) ({ at, out } = part === "Headlight" ? { at: V(0, 0, -l / 2), out: V(0, 0, -1) }
+    : part === "Interior light" ? { at: V(0, h / 2 - 0.15, 0), out: V(0, -1, 0) } : { at: V(0, part === "Exhaust" ? -h / 2 + 0.1 : 0, l / 2), out: V(0, 0, 1) });
+  if (part === "Interior light") out = V(0, -1, 0);
+  at.addScaledVector(out, 0.02);
+  const turn = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), out.normalize()));
+  vehicle.extras.push({ part, at: at.toArray().map((n) => +n.toFixed(3)), turn: [turn.x, turn.y, turn.z].map((a) => +(a * 180 / Math.PI).toFixed(1)) });
+  selected = vehicle.extras.length - 1; xray = true;
+  buildModel(); showFile();
+}
+const partsRow = document.getElementById("parts");
+for (const part in EXTRAS) {
+  const b = Object.assign(document.createElement("button"), { className: "btn quiet part", textContent: part, draggable: true,
+    title: "Drag onto the vehicle, or click to put one in a usual spot." });
+  b.addEventListener("dragstart", (ev) => ev.dataTransfer.setData("text/plain", part));
+  b.addEventListener("click", () => { placePart(part); stage.focus(); });
+  partsRow.append(b);
+}
+stage.addEventListener("dragover", (ev) => ev.preventDefault());
+stage.addEventListener("drop", (ev) => {
+  ev.preventDefault(); const part = ev.dataTransfer.getData("text/plain");
+  if (EXTRAS[part]) { placePart(part, ev.clientX, ev.clientY); stage.focus(); }
+});
 
 // Exhaust puffs: a small pool in world space, more and faster with throttle.
 const puffs = [], puffGeo = new THREE.SphereGeometry(0.13, 8, 6);
-let puffClock = 0;
+let puffClock = 0, puffPipe = 0;
 function exhaust(dt) {
   const sig = vehicle.signals.find((s) => s.part === "Exhaust");
-  if (sig && !electric() && isOn(sig.follows) && sig.amount > 0) {
+  if (sig && !electric() && exhaustAt.length && isOn(sig.follows) && sig.amount > 0) {
     puffClock += dt * (2 + car.drive * 16) * sig.amount * 2;
     while (puffClock >= 1) {
       puffClock -= 1;
@@ -650,10 +768,11 @@ function exhaust(dt) {
         scene.add(p); puffs.push(p);
       }
       if (!p) break;
-      const back = V(0, 0, 1).applyQuaternion(car.rot);
+      const pipe = exhaustAt[puffPipe++ % exhaustAt.length];
+      const back = pipe.dir.clone().applyQuaternion(car.rot);
       p.visible = true; p.userData = { age: 0, life: 0.9 + Math.random() * 0.6,
         vel: back.multiplyScalar(1 + car.drive * 2.5).add(V(Math.random() - 0.5, 0.4 + Math.random() * 0.4, Math.random() - 0.5).multiplyScalar(0.6)).addScaledVector(car.vel, 0.85) };
-      p.position.copy(exhaustAt).applyQuaternion(car.rot).add(car.pos);
+      p.position.copy(pipe.at).applyQuaternion(car.rot).add(car.pos);
     }
   }
   for (const p of puffs) {
@@ -918,7 +1037,7 @@ const SETTINGS = [
   { section: "Camera", label: "Look into turns", key: "camera.look_ahead", words: ["Off", "Some", "Lots"], low: 0, high: 1, step: 0.01, unit: "", show: pct, help: "How far ahead of the car the camera aims." },
   { section: "Camera", label: "Wider at speed", key: "camera.wider_at_speed", words: ["Off", "Some", "Lots"], low: 0, high: 1, step: 0.01, unit: "", show: pct, help: "How much the camera pulls back and widens as you go faster." },
   { section: "Feel", label: "Exhaust", key: "signals.4.amount", when: () => !electric(), words: ["None", "Light", "Smoky"], low: 0, high: 1, step: 0.01, unit: "", show: pct, help: "How many puffs come out of the exhaust." },
-  { section: "Body", label: "Weight height", key: "body.centre_of_mass.1", words: ["Low", "Middle", "High"], low: -1.5, high: 1.5, step: 0.01, unit: "m", show: (v) => v.toFixed(2), help: "Where the weight sits, up or down from the middle of the body. Lower is steadier in turns; high tips over. Also in X-ray: drag the arrows." },
+  { section: "Body", label: "Weight height", key: "body.centre_of_mass.1", words: ["Low", "Middle", "High"], low: -1.5, high: 1.5, step: 0.01, unit: "m", show: (v) => v.toFixed(2), help: "Where the weight sits, up or down from the middle of the body. Lower is steadier in turns; high tips over. Also in Adjust: drag the arrows." },
   { section: "Body", label: "Weight front to back", key: "body.centre_of_mass.2", words: ["Front", "Middle", "Back"], low: -3, high: 3, step: 0.01, unit: "m", show: (v) => v.toFixed(2), help: "Weight toward the front grips the steering wheels; toward the back helps the driven wheels." },
   { section: "Body", label: "Weight side to side", key: "body.centre_of_mass.0", words: ["Left", "Middle", "Right"], low: -1.5, high: 1.5, step: 0.01, unit: "m", show: (v) => v.toFixed(2), help: "Off to one side makes it lean and pull that way." },
   { section: "Suspension", label: "Damping", key: "drive.damping", words: ["Bouncy", "Settled", "Stiff"], low: 0, high: 1, step: 0.01, unit: "", show: pct, help: "How quickly bouncing dies away." },
@@ -1032,6 +1151,7 @@ document.getElementById("load").addEventListener("change", async (ev) => {
     for (const k in v) base[k] = base[k] && typeof base[k] === "object" && !Array.isArray(base[k]) ? { ...base[k], ...v[k] } : v[k];
     Object.assign(vehicle, base);
     vehicle.controls.actions = { ...DEFAULTS.controls.actions, ...vehicle.controls.actions };
+    for (const sig of DEFAULTS.signals) if (!vehicle.signals.some((x) => x.part === sig.part)) vehicle.signals.push(structuredClone(sig));
     if (prism && v.model !== prismSource.file) { prism = null; prismSource = null; turnBtn.hidden = true; modelNote.textContent = "A box stand-in."; }
     note(v.model && !prism ? `Loaded ${f.name}. It was made for ${v.model}: load that model too to see it.` : `Loaded ${f.name}.`);
     reset(); buildModel(); buildPanel(); showFile();
@@ -1050,14 +1170,46 @@ const orbit = new THREE.OrbitControls(camera, renderer.domElement);
 Object.assign(orbit, { enabled: false, enableDamping: true, dampingFactor: 0.12, minDistance: 2, maxDistance: 120, maxPolarAngle: Math.PI * 0.495 });
 camera.position.copy(camBase); camera.lookAt(camLook);
 let freeCam = false;
-comHandle = new THREE.TransformControls(camera, renderer.domElement);
-comHandle.setSpace("local"); comHandle.setSize(1.2); scene.add(comHandle);
-comHandle.addEventListener("dragging-changed", (ev) => { orbit.enabled = !ev.value && freeCam; if (!ev.value) buildPanel(); });
-comHandle.addEventListener("objectChange", () => {
-  const half = V(...vehicle.body.size).multiplyScalar(0.5);
-  comBall.position.clamp(half.clone().negate(), half);
-  vehicle.body.centre_of_mass = comBall.position.toArray().map((n) => +n.toFixed(3));
-  showFile();
+// Adjust: arrows move the selection (in the vehicle's own directions), rings around them turn a placed part.
+moveHandle = new THREE.TransformControls(camera, renderer.domElement);
+turnHandle = new THREE.TransformControls(camera, renderer.domElement);
+turnHandle.setMode("rotate"); turnHandle.setSize(1.6);
+{ const pick = turnHandle.children[0].picker.rotate;           // no free-spin ball: it would catch every click inside the rings
+  pick.children.filter((c) => c.name === "XYZE").forEach((c) => pick.remove(c)); }
+let handleUsed = false;
+for (const [hd, other] of [[moveHandle, turnHandle], [turnHandle, moveHandle]]) {
+  hd.setSpace("local"); scene.add(hd);
+  if (hd === moveHandle) hd.setSize(1.2);
+  hd.addEventListener("dragging-changed", (ev) => {
+    orbit.enabled = !ev.value && freeCam; other.enabled = !ev.value;
+    if (ev.value) handleUsed = true; else if (selected == null) buildPanel();
+  });
+  hd.addEventListener("objectChange", () => {
+    if (selected == null) {
+      const half = V(...vehicle.body.size).multiplyScalar(0.5);
+      comBall.position.clamp(half.clone().negate(), half);
+      vehicle.body.centre_of_mass = comBall.position.toArray().map((n) => +n.toFixed(3));
+    } else {
+      const g = extraObjs[selected], x = vehicle.extras[selected];
+      x.at = g.position.toArray().map((n) => +n.toFixed(3));
+      x.turn = [g.rotation.x, g.rotation.y, g.rotation.z].map((a) => +(a * 180 / Math.PI).toFixed(1));
+      const pipe = x.part === "Exhaust" && exhaustAt.find((p) => p.g === g);
+      if (pipe) { pipe.at.copy(g.position); pipe.dir.set(0, 0, 1).applyEuler(g.rotation); }
+    }
+    showFile();
+  });
+}
+// Click (not drag) in Adjust picks a placed part or the centre of mass.
+let downAt = null;
+renderer.domElement.addEventListener("pointerdown", (ev) => { downAt = [ev.clientX, ev.clientY]; });
+renderer.domElement.addEventListener("pointerup", (ev) => {
+  const still = downAt && Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) < 4;
+  if (xray && still && !handleUsed) {
+    const meshes = extraObjs.map((g) => g.children.find((c) => c.isMesh));
+    const hit = pointAt(ev.clientX, ev.clientY).intersectObjects([...meshes, comBall], false)[0];
+    if (hit) { selected = hit.object === comBall ? null : hit.object.userData.extra; showSelection(); }
+  }
+  handleUsed = false; downAt = null;
 });
 applyXray();
 const carWas = car.pos.clone();
@@ -1101,7 +1253,7 @@ function frame(now) {
     while (acc >= DT) { step(vehicle, control(raw, DT), DT); acc -= DT; }
     exhaust(dt);
   } else acc = 0;
-  draw(); moveHinges(dt);
+  draw(); moveHinges(dt); blinkSignals();
   if (freeCam) {                                               // ride along: keep the view where it is relative to the car
     const moved = car.pos.clone().sub(carWas);
     camera.position.add(moved); orbit.target.add(moved); orbit.update();

@@ -91,6 +91,17 @@ and tune. Open questions to bring back then: a slider for how strongly steering 
 - Tail lights double as brake lights when a model has none: lamp lenses are darkened while off, tail lights glow
   dimly, braking makes them bright with a red glow behind (it was too subtle on the truck's bright red material).
 
+**Turn 7: parts and Adjust** (user, 2026-11-30)
+- No stand-in lamps or pipe on a loaded model (the box car keeps its own); a model has what it names plus placed parts.
+- Parts (right panel): Headlight, Brake light, Reverse light, Turn signal, Interior light, Exhaust. Drag one onto the
+  vehicle (it sits where the pointer meets the surface, facing out of it; an interior light faces down) or click it
+  for a usual spot; as many as you like. Saved in the file as `extras: [{ part, at, turn }]`, each pointing along +Z.
+- X-ray is now Adjust (X). Click a part or the centre of mass to select it: arrows move it, rings turn a part
+  (Shift snaps to 45°), Delete or Remove takes a part off.
+- What they do: headlights and reverse lights throw a beam; a brake light glows dimly as a tail light and brightly
+  when braking; turn signals blink on the side you steer toward while the power is on; the interior light comes on
+  with the doors open; each exhaust puffs out the way it points (engine only).
+
 **Follow-ups** (only if the 3 turns run out first):
 - A follow camera: chase with lag, looking into turns, wider at speed.
 - Simple terrain: rolling hills, a ramp, an ice patch, sunlight and shadows.
