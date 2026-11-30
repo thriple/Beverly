@@ -74,6 +74,8 @@ pub struct ResourceManager {
     pub material_shade_bind_group_layout: BindGroupLayoutDescriptor,
     pub fill_counts_bind_group_layout: BindGroupLayoutDescriptor,
     pub remap_1d_to_2d_dispatch_bind_group_layout: Option<BindGroupLayoutDescriptor>,
+    /// Tessera: the 32-bit fallback's bridge into the visibility buffer (`fallback_pack.wesl`)
+    pub fallback_pack_bind_group_layout: BindGroupLayoutDescriptor,
 }
 
 impl ResourceManager {
@@ -443,6 +445,17 @@ impl ResourceManager {
                     ),
                 )
             },
+            fallback_pack_bind_group_layout: BindGroupLayoutDescriptor::new(
+                "meshlet_fallback_pack_bind_group_layout",
+                &BindGroupLayoutEntries::sequential(
+                    ShaderStages::COMPUTE,
+                    (
+                        texture_2d(TextureSampleType::Uint),
+                        texture_depth_2d(),
+                        texture_storage_2d(TextureFormat::R64Uint, StorageTextureAccess::Atomic),
+                    ),
+                ),
+            ),
             remap_1d_to_2d_dispatch_bind_group_layout: needs_dispatch_remap.then(|| {
                 BindGroupLayoutDescriptor::new(
                     "meshlet_remap_1d_to_2d_dispatch_bind_group_layout",
@@ -562,6 +575,10 @@ impl MeshletViewResources {
         if let Some(material_depth) = &self.material_depth {
             key.push(BindKey::View(material_depth.default_view.id()));
         }
+        if let Some((ids, depth)) = &self.fallback_targets {
+            key.push(BindKey::View(ids.default_view.id()));
+            key.push(BindKey::View(depth.default_view.id()));
+        }
         key.push(BindKey::ShadowView(self.not_shadow_view));
     }
 }
@@ -597,6 +614,9 @@ pub struct MeshletViewResources {
     pub depth_pyramid: Arc<ViewDepthPyramid>,
     previous_depth_pyramid: TextureView,
     pub material_depth: Option<CachedTexture>,
+    /// Tessera: in the 32-bit fallback, the main view's hardware raster targets: the cluster and triangle ids
+    /// (R32Uint) and a real depth buffer
+    pub fallback_targets: Option<(CachedTexture, CachedTexture)>,
     pub view_size: UVec2,
     not_shadow_view: bool,
 }
@@ -619,6 +639,8 @@ pub struct MeshletViewBindGroups {
     pub material_shade: Option<BindGroup>,
     pub remap_1d_to_2d_dispatch: Option<BindGroup>,
     pub fill_counts: BindGroup,
+    /// Tessera: the 32-bit fallback's bridge (`fallback_pack.wesl`), main view only
+    pub fallback_pack: Option<BindGroup>,
 }
 
 // TODO: Cache things per-view and skip running this system / optimize this system
@@ -637,6 +659,7 @@ pub fn prepare_meshlet_per_frame_resources(
     render_device: Res<RenderDevice>,
     mut commands: Commands,
     mut times: ResMut<MeshletCpuTimes>,
+    fallback: Res<super::MeshletFallback>,
 ) {
     let _timer = CpuTimer::start(&mut times.prepare_resources);
     if instance_manager.scene_instance_count == 0 {
@@ -835,6 +858,37 @@ pub fn prepare_meshlet_per_frame_resources(
             .previous_depth_pyramids
             .insert(view_entity, depth_pyramid.all_mips.clone());
 
+        // Tessera: the 32-bit fallback's main view rasterizes with a real depth test into an id target
+        let fallback_targets = (fallback.0 && not_shadow_view).then(|| {
+            let mut target = |label, format, usage| {
+                texture_cache.get(
+                    &render_device,
+                    TextureDescriptor {
+                        label: Some(label),
+                        size: view.viewport.zw().to_extents(),
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: TextureDimension::D2,
+                        format,
+                        usage,
+                        view_formats: &[],
+                    },
+                )
+            };
+            (
+                target(
+                    "meshlet_fallback_ids",
+                    TextureFormat::R32Uint,
+                    TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                ),
+                target(
+                    "meshlet_fallback_depth",
+                    TextureFormat::Depth32Float,
+                    TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                ),
+            )
+        });
+
         let material_depth = TextureDescriptor {
             label: Some("meshlet_material_depth"),
             size: view.viewport.zw().to_extents(),
@@ -877,6 +931,7 @@ pub fn prepare_meshlet_per_frame_resources(
             previous_depth_pyramid,
             material_depth: not_shadow_view
                 .then(|| texture_cache.get(&render_device, material_depth)),
+            fallback_targets,
             view_size: view.viewport.zw(),
             not_shadow_view,
         });
@@ -1351,6 +1406,19 @@ pub fn prepare_meshlet_view_bind_groups(
             )
         };
 
+        let fallback_pack = view_resources.fallback_targets.as_ref().map(|(ids, depth)| {
+            render_device.create_bind_group(
+                "meshlet_fallback_pack_bind_group",
+                &pipeline_cache
+                    .get_bind_group_layout(&resource_manager.fallback_pack_bind_group_layout),
+                &BindGroupEntries::sequential((
+                    &ids.default_view,
+                    &depth.default_view,
+                    &view_resources.visibility_buffer.default_view,
+                )),
+            )
+        });
+
         let bind_groups = MeshletViewBindGroups {
             clear_visibility_buffer,
             first_instance_cull,
@@ -1368,6 +1436,7 @@ pub fn prepare_meshlet_view_bind_groups(
             material_shade,
             remap_1d_to_2d_dispatch,
             fill_counts,
+            fallback_pack,
         };
         resource_manager
             .view_bind_groups

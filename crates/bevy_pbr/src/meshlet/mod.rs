@@ -171,6 +171,7 @@ impl Plugin for MeshletPlugin {
         embedded_asset!(app, "resolve_render_targets.wesl");
         embedded_asset!(app, "remap_1d_to_2d_dispatch.wesl");
         embedded_asset!(app, "fill_counts.wesl");
+        embedded_asset!(app, "fallback_pack.wesl");
 
         app.init_asset::<MeshletMesh>()
             .register_asset_loader(MeshletMeshLoader);

@@ -63,6 +63,14 @@ fn fragment(vertex_output: VertexOutput) {
     textureAtomicMax(meshlet_visibility_buffer, vec2<u32>(vertex_output.position.xy), visibility);
 }
 
+// Tessera: the 32-bit fallback's main view: the ids go to an R32Uint target and the depth to a real depth buffer
+// (depth test Greater, as reverse Z), so no 64-bit atomics are needed
+@if(MESHLET_FALLBACK)
+@fragment
+fn fragment_fallback(vertex_output: VertexOutput) -> @location(0) u32 {
+    return vertex_output.packed_ids;
+}
+
 fn dummy_vertex() -> VertexOutput {
     @if(MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT)
     return VertexOutput(
