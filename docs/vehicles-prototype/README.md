@@ -102,6 +102,17 @@ and tune. Open questions to bring back then: a slider for how strongly steering 
   when braking; turn signals blink on the side you steer toward while the power is on; the interior light comes on
   with the doors open; each exhaust puffs out the way it points (engine only).
 
+**Turn 8: folder, undo, arrows, brakes per axle** (user, 2026-11-30)
+- Split into this folder: `index.html` (the page), `style.css`, `vehicle.js` (the file, input, events, physics),
+  `view.js` (the 3D view: model, lights, parts, hinges, Adjust, camera), `panel.js` (panel, dock, save and load,
+  undo, the loop). Plain scripts sharing one scope, loaded in that order.
+- Undo and redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y, and buttons by Save): one step per finished change to the vehicle
+  file, as Beverly's editor does (docs/vehicles.md, 11b). Loading a model or a file starts a fresh history.
+- Placed parts show an arrow (violet) for the way they point while Adjust is on.
+- Each axle has *Brakes* Yes / No (Handling); the brake force is shared among the braking axles. From 72 km/h the
+  truck stops in 19 m with both axles braking, 29 m with the back only.
+- What carries over to the Vehicles tab is written up in docs/vehicles.md, section 11b.
+
 **Follow-ups** (only if the 3 turns run out first):
 - A follow camera: chase with lag, looking into turns, wider at speed.
 - Simple terrain: rolling hills, a ramp, an ice patch, sunlight and shadows.

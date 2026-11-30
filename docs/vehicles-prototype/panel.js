@@ -102,6 +102,10 @@ function buildPanel() {
   const n = vehicle.drive.axles.length;
   vehicle.drive.axles.forEach((axle, i) => section("Handling").append(choice(axleName(i, n) + " steers",
     "Opposite turns these wheels against the front ones, for tight turns.", ["No", "Yes", "Opposite"], () => axle.steers, (v) => { axle.steers = v; })));
+  // Which axles the foot brake works on (any number of axles; the handbrake stays on the back wheels).
+  vehicle.drive.axles.forEach((axle, i) => section("Handling").append(choice(axleName(i, n) + " brakes",
+    "Whether the brake pedal works on these wheels. The braking force is shared among the axles that brake.", ["Yes", "No"],
+    () => (axle.brakes === false ? "No" : "Yes"), (v) => { axle.brakes = v === "Yes"; })));
   sections.Events = logPane;
   dockPanes = sections; showDock();
 }
@@ -149,9 +153,51 @@ document.getElementById("load").addEventListener("change", async (ev) => {
     for (const sig of DEFAULTS.signals) if (!vehicle.signals.some((x) => x.part === sig.part)) vehicle.signals.push(structuredClone(sig));
     if (prism && v.model !== prismSource.file) { prism = null; prismSource = null; turnBtn.hidden = true; modelNote.textContent = "A box stand-in."; }
     note(v.model && !prism ? `Loaded ${f.name}. It was made for ${v.model}: load that model too to see it.` : `Loaded ${f.name}.`);
-    reset(); buildModel(); buildPanel(); showFile();
+    reset(); buildModel(); buildPanel(); showFile(); freshHistory();
   } catch (err) { note(`Couldn't load ${f.name}: ${err.message}.`); }
 });
+// ---------- Undo and redo, as in Beverly (editor/src/editor/edit.rs) ----------
+// One step per finished change: each frame, when nothing is being dragged (no pointer held, no handle moving), a
+// vehicle file that differs from the last step becomes a new step. Panels, handles, keys and parts all just change
+// the file. Beverly stores each step as a difference (Delta::between); the prototype keeps whole copies. Loading a
+// model or a vehicle file starts a fresh history, as opening a file does.
+let committed = JSON.stringify(vehicle), undoSteps = [], redoSteps = [], pointerHeld = false;
+addEventListener("pointerdown", () => { pointerHeld = true; }, true);
+for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => { pointerHeld = false; }, true);
+const undoBtn = document.getElementById("undo"), redoBtn = document.getElementById("redo");
+function freshHistory() { committed = JSON.stringify(vehicle); undoSteps = []; redoSteps = []; showHistory(); }
+function showHistory() { undoBtn.disabled = !undoSteps.length; redoBtn.disabled = !redoSteps.length; }
+function commitChange() {
+  if (pointerHeld || moveHandle?.dragging || turnHandle?.dragging || rebinding) return;
+  const now = JSON.stringify(vehicle);
+  if (now === committed) return;
+  undoSteps.push(committed); if (undoSteps.length > 300) undoSteps.shift();
+  redoSteps = []; committed = now; showHistory();
+}
+function restore(state) {
+  const v = JSON.parse(state), wheels = effective(vehicle).wheels.length;
+  for (const k of Object.keys(vehicle)) delete vehicle[k];
+  Object.assign(vehicle, v); committed = state;
+  if (effective(vehicle).wheels.length !== wheels) reset();
+  buildModel(); buildPanel(); showFile(); showHistory();
+}
+function undo() {
+  commitChange();
+  if (!undoSteps.length) return note("Nothing to undo.");
+  redoSteps.push(committed); restore(undoSteps.pop()); note(`Undo · ${undoSteps.length} more`);
+}
+function redo() {
+  if (!redoSteps.length) return;
+  undoSteps.push(committed); restore(redoSteps.pop()); note(`Redo · ${redoSteps.length} more`);
+}
+undoBtn.addEventListener("click", () => { undo(); stage.focus(); });
+redoBtn.addEventListener("click", () => { redo(); stage.focus(); });
+addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || rebinding) return;
+  if (e.code === "KeyZ") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if (e.code === "KeyY") { e.preventDefault(); redo(); }
+});
+
 showFile(); buildPanel();
 
 // ---------- Loop: fixed 60 Hz physics, draw every frame ----------
@@ -248,7 +294,7 @@ function frame(now) {
     while (acc >= DT) { step(vehicle, control(raw, DT), DT); acc -= DT; }
     exhaust(dt);
   } else acc = 0;
-  draw(); moveHinges(dt); blinkSignals();
+  draw(); moveHinges(dt); blinkSignals(); commitChange();
   if (freeCam) {                                               // ride along: keep the view where it is relative to the car
     const moved = car.pos.clone().sub(carWas);
     camera.position.add(moved); orbit.target.add(moved); orbit.update();

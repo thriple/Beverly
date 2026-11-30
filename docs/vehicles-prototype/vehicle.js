@@ -16,8 +16,8 @@ const vehicle = {
     moves_on: "Wheels",
     wheel_radius: 0.36,
     axles: [
-      { at: -1.35, track: 1.6, steers: "Yes", driven: false },
-      { at: 1.3, track: 1.6, steers: "No", driven: true },
+      { at: -1.35, track: 1.6, steers: "Yes", driven: false, brakes: true },
+      { at: 1.3, track: 1.6, steers: "No", driven: true, brakes: true },
     ],
     top_speed: 34,      // m/s
     pickup: 0.55,       // 0 gentle .. 1 instant
@@ -96,7 +96,7 @@ function effective(v) {
     push: mass * (3 + d.pickup * 9),                           // N of drive at standstill
     brake: mass * 9 * d.brakes,
     wheels: d.axles.flatMap((a) => [-1, 1].map((s) => ({
-      at: V(s * a.track / 2, -h / 2, a.at), steers: a.steers, driven: a.driven, rear: a.at > 0,
+      at: V(s * a.track / 2, -h / 2, a.at), steers: a.steers, driven: a.driven, brakes: a.brakes !== false, rear: a.at > 0,
     }))),
   };
 }
@@ -186,6 +186,7 @@ function step(v, input, dt) {
   const force = V(0, -G * e.mass, 0), torque = V();
   const add = (f, at) => { force.add(f); torque.add(at.clone().sub(comW).cross(f)); };
   const driven = e.wheels.filter((w) => w.driven).length;
+  const braking = e.wheels.filter((w) => w.brakes).length;     // the foot brake shares its force among the braking wheels
   let contacts = 0;
 
   e.wheels.forEach((w, i) => {
@@ -218,7 +219,8 @@ function step(v, input, dt) {
     let along = 0;
     if (w.driven && throttle > 0) along += e.push / driven * throttle * (electric() ? Math.min(1, Math.max(0, 1 - speed / e.top) / 0.15) : Math.max(0, 1 - (speed / e.top) ** 2));
     if (w.driven && throttle < 0) along -= e.push / driven * 0.6 * Math.max(0, 1 - (-speed / e.reverse) ** 2);
-    const stopping = brake && Math.abs(speed) > 0.5 ? e.brake / 4 : brake ? e.brake / 8 : locked ? e.brake / 2 : idle && Math.abs(vl) < 0.6 ? e.brake / 8 : 0;
+    const foot = w.brakes ? e.brake / braking : 0;
+    const stopping = brake && foot && Math.abs(speed) > 0.5 ? foot : brake && foot ? foot / 2 : locked ? e.brake / 2 : idle && Math.abs(vl) < 0.6 ? e.brake / 8 : 0;
     along -= Math.sign(vl) * Math.min(stopping, stop * Math.abs(vl));
     along -= vl * 12;                                           // rolling resistance
 

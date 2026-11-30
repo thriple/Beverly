@@ -103,6 +103,7 @@ function applyXray() {
     }
   });
   xrayLines.visible = xray;
+  for (const g of extraObjs) g.userData.arrow.visible = xray;
   showSelection();
   const b = document.getElementById("xray"); if (b) b.setAttribute("aria-pressed", xray);
 }
@@ -263,6 +264,9 @@ function buildExtras() {
         glow.position.set(0, 0, 0.3); g.add(glow); signalParts[kind.glow[0]].spots.push(glow);
       }
     }
+    const arrow = new THREE.ArrowHelper(V(0, 0, 1), V(), 0.45, "#B34DFF", 0.12, 0.07);   // which way it points
+    arrow.traverse((o) => { o.userData.helper = true; o.renderOrder = 10; if (o.material) Object.assign(o.material, { depthTest: false, transparent: true }); });
+    arrow.visible = xray; g.add(arrow); g.userData.arrow = arrow;
     mesh.castShadow = true; mesh.userData.extra = i; g.add(mesh); model.add(g); extraObjs.push(g);
   });
 }
@@ -408,7 +412,7 @@ function useModel(source, turned) {
     d.axles = axles.map((a, i) => ({
       at: +avg(a.map((w) => w.at.z)).toFixed(3),
       track: +(2 * avg(a.map((w) => Math.abs(w.at.x)))).toFixed(3),
-      steers: i === 0 ? "Yes" : "No", driven: i === axles.length - 1,
+      steers: i === 0 ? "Yes" : "No", driven: i === axles.length - 1, brakes: true,
     }));
     const wy = avg(wheels.map((w) => w.at.y));
     d.ride_height = +Math.max(0.05, -size.y / 2 - (wy - d.wheel_radius)).toFixed(3);
@@ -426,7 +430,7 @@ function useModel(source, turned) {
     + (hinged.loose ? ` ${hinged.loose} hinges touch no part.` : "");
   doors = false; doorsBtn.hidden = !opens.length; doorsBtn.setAttribute("aria-pressed", false);
   turnBtn.hidden = false;
-  reset(); buildModel(); buildPanel(); showFile();
+  reset(); buildModel(); buildPanel(); showFile(); freshHistory();
 }
 const modelNote = document.getElementById("model-note"), turnBtn = document.getElementById("turn");
 document.getElementById("glb").addEventListener("change", (ev) => {
