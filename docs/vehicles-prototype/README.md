@@ -112,6 +112,7 @@ and tune. Open questions to bring back then: a slider for how strongly steering 
 - Each axle has *Brakes* Yes / No (Handling); the brake force is shared among the braking axles. From 72 km/h the
   truck stops in 19 m with both axles braking, 29 m with the back only.
 - What carries over to the Vehicles tab is written up in docs/vehicles.md, section 11b.
+- `electric-truck.dae` here is the user's own test vehicle (SketchUp export): load it with *Load model*.
 
 **Follow-ups** (only if the 3 turns run out first):
 - A follow camera: chase with lag, looking into turns, wider at speed.
