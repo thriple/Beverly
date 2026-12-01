@@ -249,6 +249,9 @@ fn get_meshlet_vertex_position(meshlet: ptr<function, Meshlet>, vertex_id: u32) 
 }
 
 @if(MESHLET_MESH_MATERIAL_PASS) {
+@if(MESHLET_FALLBACK) // Tessera: the 32-bit fallback's ids
+@group(2) @binding(0) var meshlet_visibility_buffer: texture_storage_2d<r32uint, read>;
+@if(!MESHLET_FALLBACK)
 @group(2) @binding(0) var meshlet_visibility_buffer: texture_storage_2d<r64uint, read>;
 @group(2) @binding(1) var<storage, read> meshlet_raster_clusters: array<InstancedOffset>; // Per cluster
 @group(2) @binding(2) var<storage, read> meshlets: array<Meshlet>; // Per meshlet

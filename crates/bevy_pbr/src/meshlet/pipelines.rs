@@ -38,9 +38,9 @@ pub struct MeshletPipelines {
     remap_1d_to_2d_dispatch: Option<CachedComputePipelineId>,
     fill_counts: CachedComputePipelineId,
     pub(crate) meshlet_mesh_material: Handle<Shader>,
-    /// Tessera: the 32-bit fallback's main-view hardware raster (ids and a real depth test), and the bridge that
-    /// packs its output into the visibility buffer (`fallback_pack.wesl`); only in fallback
-    fallback: Option<(CachedRenderPipelineId, CachedComputePipelineId)>,
+    /// Tessera: the 32-bit fallback's main-view hardware raster (ids and depth bits, with a real depth test), and its
+    /// depth resolve reading the depth bits; only in fallback (`resolve_material_depth` reads the ids in fallback)
+    fallback: Option<[CachedRenderPipelineId; 2]>,
 }
 
 pub fn init_meshlet_pipelines(
@@ -120,7 +120,6 @@ pub fn init_meshlet_pipelines(
     let remap_1d_to_2d_dispatch =
         load_embedded_asset!(asset_server.as_ref(), "remap_1d_to_2d_dispatch.wesl");
     let fill_counts = load_embedded_asset!(asset_server.as_ref(), "fill_counts.wesl");
-    let fallback_pack = load_embedded_asset!(asset_server.as_ref(), "fallback_pack.wesl");
     let fallback_pipelines = fallback.0.then(|| {
         let defs = || {
             vec![
@@ -128,7 +127,7 @@ pub fn init_meshlet_pipelines(
                 "MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into(),
             ]
         };
-        (
+        [
             pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
                 label: Some("meshlet_visibility_buffer_hardware_raster_fallback_pipeline".into()),
                 layout: vec![visibility_buffer_raster_layout.clone()],
@@ -149,23 +148,38 @@ pub fn init_meshlet_pipelines(
                     shader: visibility_buffer_hardware_raster.clone(),
                     shader_defs: [defs(), vec!["MESHLET_FALLBACK".into()]].concat(),
                     entry_point: Some("fragment_fallback".into()),
-                    targets: vec![Some(ColorTargetState {
-                        format: TextureFormat::R32Uint,
-                        blend: None,
-                        write_mask: ColorWrites::ALL,
-                    })],
+                    targets: vec![
+                        Some(ColorTargetState {
+                            format: TextureFormat::R32Uint,
+                            blend: None,
+                            write_mask: ColorWrites::ALL,
+                        });
+                        2
+                    ],
                     constants: vec![],
                 }),
                 ..default()
             }),
-            pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
-                label: Some("meshlet_fallback_pack_pipeline".into()),
-                layout: vec![resource_manager.fallback_pack_bind_group_layout.clone()],
-                immediate_size: 8,
-                shader: fallback_pack,
+            // the main view's depth, from its depth bits (R32Uint, as a shadow view's)
+            pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
+                label: Some("meshlet_resolve_depth_fallback_pipeline".into()),
+                layout: vec![resolve_depth_shadow_view_layout.clone()],
+                vertex: vertex_state.clone(),
+                depth_stencil: Some(DepthStencilState {
+                    format: CORE_3D_DEPTH_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(CompareFunction::Always),
+                    stencil: StencilState::default(),
+                    bias: DepthBiasState::default(),
+                }),
+                fragment: Some(FragmentState {
+                    shader: resolve_render_targets.clone(),
+                    entry_point: Some("resolve_depth".into()),
+                    ..default()
+                }),
                 ..default()
             }),
-        )
+        ]
     });
     let meshlet_mesh_material =
         load_embedded_asset!(asset_server.as_ref(), "meshlet_mesh_material.wesl");
@@ -498,10 +512,20 @@ pub fn init_meshlet_pipelines(
                 stencil: StencilState::default(),
                 bias: DepthBiasState::default(),
             }),
+            // Tessera: in the 32-bit fallback the material depth comes from the R32Uint ids
             fragment: Some(FragmentState {
                 shader: resolve_render_targets,
-                shader_defs: vec!["MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into()],
-                entry_point: Some("resolve_material_depth".into()),
+                shader_defs: vec![if fallback.0 {
+                    "MESHLET_FALLBACK"
+                } else {
+                    "MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT"
+                }
+                .into()],
+                entry_point: Some(if fallback.0 {
+                    "resolve_material_depth_fallback".into()
+                } else {
+                    "resolve_material_depth".into()
+                }),
                 targets: vec![],
                 constants: vec![],
             }),
@@ -537,14 +561,14 @@ pub fn init_meshlet_pipelines(
 }
 
 impl MeshletPipelines {
-    /// Tessera: the fallback's main-view hardware raster and bridge pipelines, when in fallback and compiled.
-    pub fn fallback(world: &World) -> Option<(&RenderPipeline, &ComputePipeline)> {
+    /// Tessera: the fallback's main-view hardware raster and depth resolve pipelines, when in fallback and compiled.
+    pub fn fallback(world: &World) -> Option<[&RenderPipeline; 2]> {
         let pipeline_cache = world.get_resource::<PipelineCache>()?;
-        let (raster, pack) = world.get_resource::<Self>()?.fallback?;
-        Some((
+        let [raster, depth] = world.get_resource::<Self>()?.fallback?;
+        Some([
             pipeline_cache.get_render_pipeline(raster)?,
-            pipeline_cache.get_compute_pipeline(pack)?,
-        ))
+            pipeline_cache.get_render_pipeline(depth)?,
+        ])
     }
 
     pub fn get(

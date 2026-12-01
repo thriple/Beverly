@@ -83,13 +83,22 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
    - Texture tiling (the UV transform applied to the UVs *and* the analytic derivatives in `visibility_buffer_resolve.wesl`).
    - Vertex colours and a second UV set in the asset format (bump the version).
    - If GPU-testable here: a screenshot test against the normal renderer.
-7. 🔶 **The 32-bit fallback.** Part 1 of 3 done 2026-11-29: the mode, its features, every cluster to the hardware
-   rasterizer. Part 2 done 2026-11-30: the main view's hardware raster into an R32Uint id target with a real
-   depth attachment and depth test (`fallback_targets`), and a temporary bridge pass (`fallback_pack.wesl`) packing
-   them into the R64 visibility buffer. **Left:** part 3, the depth pyramid's downsample, the clear, resolve (depth,
-   material depth) and material-shade passes reading the fallback targets instead, the bridge pass removed, and
-   the R64 bindings behind `@if(!MESHLET_FALLBACK)` (or fallback layouts) so nothing 64-bit compiles in fallback;
-   then `vg-render draw fallback` and `grid fallback` on lavapipe compared with the full path's picture again.
+7. 🔶 **The 32-bit fallback.** Split into four parts (the last one was bigger than planned):
+   - Part 1, done 2026-11-29: the mode, its features, every cluster to the hardware rasterizer.
+   - Part 2, done 2026-11-30: the main view's hardware raster into 32-bit targets with a real depth test
+     (`fallback_targets`).
+   - Part 3, done 2026-12-01: the depth pyramid, the depth and material-depth resolves and the material passes
+     read those targets; the temporary bridge is gone.
+   - **Left, part 4:** nothing 64-bit or subgroup-based is created in fallback, so a card without those features
+     really runs it:
+     - don't queue or dispatch the software raster pipelines (both use `subgroupAny`, and the main view's uses R64
+       atomics);
+     - give the main view no R64 visibility buffer and skip its clear;
+     - give the main-view raster and resolve-depth layouts 32-bit entries (or skip them) in fallback.
+     - **Test:** a check that the fallback creates no pipeline, layout or texture needing
+       `TEXTURE_INT64_ATOMIC`, `SHADER_INT64` or `SUBGROUP`. For example, `vg-render ... fallback` could ask wgpu
+       for a device with only `fallback_wgpu_features()`, if that works on lavapipe.
+     - Then main can pass `fallback: !caps.virtual_geometry()` (*Wiring main needs*).
    - A hardware-only raster path that writes `cluster << 7 | triangle` into an R32Uint target with a normal depth test. It needs no 64-bit atomics, `SHADER_INT64` or `SUBGROUP`.
    - Chosen by `GpuCaps`, and it keeps the DAG LOD and the culling.
    - Test it on lavapipe even if the full path can't run there.
@@ -141,8 +150,9 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
   `GpuCaps::virtual_geometry_fallback()` (added to `editor/src/gpu.rs` on this branch, with
   `VIRTUAL_GEOMETRY_FALLBACK`; main takes it when merging). When the fallback is finished, the editor should pass
   `supported: caps.virtual_geometry() || caps.virtual_geometry_fallback(), fallback: !caps.virtual_geometry()`.
-  **Until then keep `fallback: false`:** the main view still uses the 64-bit visibility buffer, so a card without
-  the full features can't draw with it yet.
+  **Until then keep `fallback: false`:** the fallback draws correctly since 2026-12-01, but it still creates the
+  64-bit and subgroup pipelines and textures it no longer uses (job 7 part 4), so a card without those features
+  would fail at them.
 - **Known limit, camera viewports (job 6):** the meshlet passes size their depth targets to a camera's viewport but
   draw into the whole render target, so a camera with a `viewport` smaller than its target fails wgpu validation
   ("attachments have differing sizes") in `meshlet_main_opaque_pass`. Beverly's cameras don't use viewports today;
@@ -163,6 +173,38 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
 Bevy's meshlet path: `vg-render` saves a lit, shadowed picture of the test mesh. Slowly, so it is a correctness check,
 not a speed one.
+
+### 2026-12-01 (Guam): job 7, the 32-bit fallback, part 3 of 4 🔶
+- **Merge:** nothing new on main.
+- **Plan change:** job 7 is now four parts. Last night's plan put two things in part 3: moving the readers onto the
+  32-bit targets, and keeping every 64-bit and subgroup pipeline out of fallback. Together that was too much for one
+  run, so the second becomes part 4. It also covers the software raster pipelines' `subgroupAny`, which the old plan
+  missed.
+- **Part 3 (this run):**
+  - The fallback raster now also writes the depth's bits to a second R32Uint target (`FallbackTargets {ids,
+    depth_bits, depth}`). Where nothing is drawn, the ids are cleared to `u32::MAX`, so cluster 0's triangle 0
+    stays drawable.
+  - The fallback's main view reads its depth bits the same way a shadow view reads its R32Uint buffer. So it reuses
+    Bevy's existing 32-bit pipelines and layouts: the shadow views' depth-pyramid downsample, and their
+    resolve-depth layout, through one new pipeline (`meshlet_resolve_depth_fallback_pipeline`) that writes the
+    main depth format.
+  - The ids feed the material depth (`resolve_material_depth_fallback` in `resolve_render_targets.wesl`) and the
+    material shading. `ResourceManager::new` takes `fallback`, and makes those two layouts R32Uint in it. The
+    material pipelines get `MESHLET_FALLBACK`, which picks the `r32uint` binding in `bindings.wesl`.
+  - The bridge (`fallback_pack.wesl`) is deleted.
+- **Checks of the new path:**
+  - `draw fallback` and `grid fallback` match the full path pixel for pixel, and `grid fallback` has 0 holes.
+  - `colors fallback` (0.05), `uv1 fallback` (0.44) and `tiling fallback` (0.77) match the ordinary renderer exactly
+    as well as the full path does.
+  - The bridge is gone and the picture is unchanged, so every reader now takes the fallback targets.
+- **Checks:**
+  - `vg-render`: draw, grid (0 holes), tiling (0.77), colors (0.05), uv1 (0.44), unsupported, msaa, device, and
+    `draw`, `grid`, `colors`, `uv1`, `tiling` with `fallback`, all exit 0
+  - feature off: `cargo build` ✅, `cargo test` ✅ (114)
+  - `--features tessera`: `cargo build` ✅, `cargo test` ✅ (114)
+  - tessera crate tests ✅ (11)
+  - `tools/run-tests.sh` ✅ (all 26)
+- **Only the user's machine can show:** a real card without 64-bit atomics, after part 4.
 
 ### 2026-11-30 (Guam): job 7, the 32-bit fallback, part 2 of 3 🔶
 The 2026-11-29 run was skipped at the user's request.

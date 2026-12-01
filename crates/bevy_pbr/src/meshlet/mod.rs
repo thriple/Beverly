@@ -171,7 +171,6 @@ impl Plugin for MeshletPlugin {
         embedded_asset!(app, "resolve_render_targets.wesl");
         embedded_asset!(app, "remap_1d_to_2d_dispatch.wesl");
         embedded_asset!(app, "fill_counts.wesl");
-        embedded_asset!(app, "fallback_pack.wesl");
 
         app.init_asset::<MeshletMesh>()
             .register_asset_loader(MeshletMeshLoader);
@@ -188,10 +187,15 @@ impl Plugin for MeshletPlugin {
             return;
         }
 
+        let fallback = self.fallback;
         let init_resource_manager_system =
             move |mut commands: Commands, render_device: Res<RenderDevice>| {
                 commands
-                    .insert_resource(ResourceManager::new(cluster_buffer_slots, &render_device));
+                    .insert_resource(ResourceManager::new(
+                        cluster_buffer_slots,
+                        &render_device,
+                        fallback,
+                    ));
             };
 
         render_app

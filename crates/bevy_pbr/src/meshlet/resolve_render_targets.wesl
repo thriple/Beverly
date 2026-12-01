@@ -36,3 +36,16 @@ fn resolve_material_depth(in: FullscreenVertexOutput) -> @builtin(frag_depth) f3
     let material_id = meshlet_instance_material_ids[instance_id];
     return f32(material_id) / 65535.0;
 }
+
+/// Tessera: the 32-bit fallback's material depth, from its R32Uint ids (`u32::MAX` where nothing was drawn).
+@if(MESHLET_FALLBACK)
+@fragment
+fn resolve_material_depth_fallback(in: FullscreenVertexOutput) -> @builtin(frag_depth) f32 {
+    let packed_ids = textureLoad(meshlet_visibility_buffer, vec2<u32>(in.position.xy)).r;
+    if packed_ids == 0xffffffffu { discard; }
+
+    let cluster_id = packed_ids >> 7u;
+    let instance_id = meshlet_raster_clusters[cluster_id].instance_id;
+    let material_id = meshlet_instance_material_ids[instance_id];
+    return f32(material_id) / 65535.0;
+}

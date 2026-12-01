@@ -1,6 +1,8 @@
 use super::{
     pipelines::MeshletPipelines,
-    resource_manager::{MeshletViewBindGroups, MeshletViewResources, ResourceManager},
+    resource_manager::{
+        FallbackTargets, MeshletViewBindGroups, MeshletViewResources, ResourceManager,
+    },
 };
 use crate::{LightEntity, ShadowView};
 use bevy_color::LinearRgba;
@@ -12,7 +14,6 @@ use bevy_render::{
     diagnostic::RecordDiagnostics,
     render_resource::*,
     renderer::{RenderContext, ViewQuery},
-    texture::CachedTexture,
     view::{ViewDepthStencilTexture, ViewUniformOffset},
 };
 
@@ -77,25 +78,34 @@ pub fn meshlet_visibility_buffer_raster(
         return;
     };
 
-    // Tessera: the 32-bit fallback's main view rasterizes into its own targets (`fallback_targets`)
-    let fallback = match (
-        &meshlet_view_resources.fallback_targets,
-        &meshlet_view_bind_groups.fallback_pack,
-    ) {
-        (Some(targets), Some(pack_bind_group)) => {
-            let Some((raster, pack)) = MeshletPipelines::fallback(world) else {
+    // Tessera: the 32-bit fallback's main view rasterizes into its own targets (`fallback_targets`), and its depth
+    // pyramid and resolves read them as a shadow view's are read (R32Uint depth bits)
+    let fallback = match &meshlet_view_resources.fallback_targets {
+        Some(targets) => {
+            let Some([raster, resolve_depth]) = MeshletPipelines::fallback(world) else {
                 return;
             };
             Some(FallbackRaster {
                 raster,
-                pack,
+                resolve_depth,
                 targets,
-                pack_bind_group,
-                view_size: meshlet_view_resources.view_size,
             })
         }
-        _ => None,
+        None => None,
     };
+    let (downsample_depth_first_pipeline, downsample_depth_second_pipeline, resolve_depth_pipeline) =
+        match &fallback {
+            Some(fallback) => (
+                downsample_depth_first_shadow_view_pipeline,
+                downsample_depth_second_shadow_view_pipeline,
+                fallback.resolve_depth,
+            ),
+            None => (
+                downsample_depth_first_pipeline,
+                downsample_depth_second_pipeline,
+                resolve_depth_pipeline,
+            ),
+        };
 
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
@@ -585,40 +595,50 @@ fn raster_pass(
     software_pass.dispatch_workgroups_indirect(visibility_buffer_software_raster_indirect_args, 0);
     drop(software_pass);
 
-    // Tessera: in the 32-bit fallback the main view writes ids and depth (cleared by the first pass, kept for the
-    // second) instead of atomics into the visibility buffer
+    // Tessera: in the 32-bit fallback the main view writes ids (`u32::MAX` where nothing is drawn), depth bits and
+    // depth (cleared by the first pass, kept for the second) instead of atomics into the visibility buffer
+    let target = |view, clear: f64| {
+        Some(RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: Operations {
+                load: if first_pass {
+                    LoadOp::Clear(wgpu_types::Color { r: clear, g: 0.0, b: 0.0, a: 0.0 })
+                } else {
+                    LoadOp::Load
+                },
+                store: StoreOp::Store,
+            },
+        })
+    };
+    let fallback_attachments = fallback.map(|fallback| {
+        [
+            target(&fallback.targets.ids.default_view, u32::MAX as f64),
+            target(&fallback.targets.depth_bits.default_view, 0.0),
+        ]
+    });
+    let dummy_attachment = [Some(RenderPassColorAttachment {
+        view: dummy_render_target,
+        depth_slice: None,
+        resolve_target: None,
+        ops: Operations {
+            load: LoadOp::Clear(LinearRgba::BLACK.into()),
+            store: StoreOp::Discard,
+        },
+    })];
     let mut hardware_pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some(if first_pass {
             "raster_hardware_first"
         } else {
             "raster_hardware_second"
         }),
-        color_attachments: &[Some(match fallback {
-            Some(fallback) => RenderPassColorAttachment {
-                view: &fallback.targets.0.default_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: Operations {
-                    load: if first_pass {
-                        LoadOp::Clear(LinearRgba::NONE.into())
-                    } else {
-                        LoadOp::Load
-                    },
-                    store: StoreOp::Store,
-                },
-            },
-            None => RenderPassColorAttachment {
-                view: dummy_render_target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: Operations {
-                    load: LoadOp::Clear(LinearRgba::BLACK.into()),
-                    store: StoreOp::Discard,
-                },
-            },
-        })],
+        color_attachments: match &fallback_attachments {
+            Some(attachments) => attachments,
+            None => &dummy_attachment,
+        },
         depth_stencil_attachment: fallback.map(|fallback| RenderPassDepthStencilAttachment {
-            view: &fallback.targets.1.default_view,
+            view: &fallback.targets.depth.default_view,
             depth_ops: Some(Operations {
                 load: if first_pass { LoadOp::Clear(0.0) } else { LoadOp::Load },
                 store: StoreOp::Store,
@@ -643,24 +663,6 @@ fn raster_pass(
     );
     hardware_pass.draw_indirect(visibility_buffer_hardware_raster_indirect_args, 0);
     drop(hardware_pass);
-
-    // Tessera: the fallback's temporary bridge into the visibility buffer (job 7 part 2; part 3 removes it)
-    if let Some(fallback) = fallback {
-        let mut pack_pass = ctx
-            .command_encoder()
-            .begin_compute_pass(&ComputePassDescriptor {
-                label: Some("fallback_pack"),
-                timestamp_writes: None,
-            });
-        pack_pass.set_pipeline(fallback.pack);
-        pack_pass.set_immediates(0, bytemuck::bytes_of(&fallback.view_size));
-        pack_pass.set_bind_group(0, fallback.pack_bind_group, &[]);
-        pack_pass.dispatch_workgroups(
-            fallback.view_size.x.div_ceil(16),
-            fallback.view_size.y.div_ceil(16),
-            1,
-        );
-    }
 
     let mut fill_counts_pass = ctx
         .command_encoder()
@@ -734,8 +736,6 @@ fn resolve_material_depth(
 /// Tessera: what the 32-bit fallback's main-view raster needs.
 struct FallbackRaster<'a> {
     raster: &'a RenderPipeline,
-    pack: &'a ComputePipeline,
-    targets: &'a (CachedTexture, CachedTexture),
-    pack_bind_group: &'a BindGroup,
-    view_size: UVec2,
+    resolve_depth: &'a RenderPipeline,
+    targets: &'a FallbackTargets,
 }

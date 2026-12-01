@@ -205,6 +205,10 @@ pub fn prepare_material_meshlet_meshes_main_opaque_pass(
                 shader_defs.push("VERTEX_COLORS".into());
                 // Tessera: and a second UV set (the first, when the mesh has none)
                 shader_defs.push("VERTEX_UVS_B".into());
+                // Tessera: the 32-bit fallback's ids are R32Uint
+                if resource_manager.fallback {
+                    shader_defs.push("MESHLET_FALLBACK".into());
+                }
 
                 let layout = mesh_pipeline.get_view_layout(view_key.into());
                 let layout = vec![
@@ -387,6 +391,10 @@ pub fn prepare_material_meshlet_meshes_prepass(
                 shader_defs.push("VERTEX_COLORS".into());
                 // Tessera: and a second UV set (the first, when the mesh has none)
                 shader_defs.push("VERTEX_UVS_B".into());
+                // Tessera: the 32-bit fallback's ids are R32Uint
+                if resource_manager.fallback {
+                    shader_defs.push("MESHLET_FALLBACK".into());
+                }
 
                 let view_layout = if view_key.contains(MeshPipelineKey::MOTION_VECTOR_PREPASS) {
                     prepass_pipeline.view_layout_motion_vectors.clone()
