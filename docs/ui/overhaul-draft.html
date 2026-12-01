@@ -1,0 +1,323 @@
+<title>Beverly Overhaul Draft</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&family=Roboto+Mono:wght@500&display=swap">
+<style>
+/* VOICE everyday tool, a game editor that feels like a game
+   IDEA the world is the editor: labels, pins and noodles live in the scene; menus float over it like a game's HUD
+   PICTURE the full-screen scene for the chosen start (landscape, vehicle, character, interior)
+   COLOUR Beverly's dark glass and ink, each mode's own colour from the redesign (Level yellow, Vehicles lime ...)
+   TYPE Roboto 900 for titles + Roboto, Roboto Mono for keys
+   LAYOUT laptop: scene fills the window, mode chip top left, Tab strip along the bottom; phone: same, smaller cards */
+:root{color-scheme:dark;--ink:#0E0E10;--glass:rgba(18,18,21,.84);--pop:#1A1A1E;--field:#1F1F23;--sel:#2A2A2F;--t1:#F3F3F1;--t2:#B0B0B6;--t3:#8E8E95;--mode:#FFD60A;--accent:#8C7DFF;--sans:Roboto,system-ui,sans-serif;--mono:"Roboto Mono",ui-monospace,monospace}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--ink);color:var(--t1);font:15px/1.45 var(--sans);overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer}
+kbd{font:500 12px var(--mono);background:var(--field);border:1px solid rgba(255,255,255,.12);border-bottom-width:2px;border-radius:5px;padding:1px 6px;color:var(--t1)}
+#scene{position:fixed;inset:0;width:100%;height:100%}
+.glass{background:var(--glass);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);border-radius:14px;backdrop-filter:blur(10px)}
+/* start screen */
+#start{position:fixed;inset:0;display:grid;align-content:center;gap:28px;padding:24px max(5vw,16px);background:radial-gradient(120% 90% at 50% 110%,#23232a,#0E0E10 70%);overflow:auto}
+#start h1{margin:0;font:900 clamp(34px,5vw,56px)/1.05 var(--sans);letter-spacing:-.02em;text-align:center}
+#start p.lead{margin:-14px auto 0;color:var(--t2);text-align:center;max-width:56ch}
+.starts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:16px;max-width:1180px;width:100%;margin:0 auto}
+.start{display:grid;grid-template-rows:auto auto 1fr auto;text-align:left;background:var(--pop);border:0;border-radius:16px;padding:0 0 16px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);transition:transform .2s cubic-bezier(.3,1.4,.5,1),box-shadow .2s}
+.start:hover,.start:focus-visible{transform:translateY(-4px);box-shadow:inset 0 0 0 2px var(--c);outline:0}
+.start svg{width:100%;height:150px;display:block}
+.start b{font:700 20px var(--sans);padding:14px 16px 4px}
+.start span{color:var(--t2);padding:0 16px;font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;padding:12px 16px 0}
+.chip{border:0;background:var(--field);border-radius:99px;padding:6px 11px;font-size:13px;color:var(--t1)}
+.chip:hover,.chip:focus-visible{background:var(--c);color:var(--ink);outline:0}
+#start small{color:var(--t3);text-align:center}
+/* editor overlays */
+#hud{position:fixed;inset:0;pointer-events:none}
+#hud>*{pointer-events:auto}
+#modechip{position:absolute;top:max(14px,env(safe-area-inset-top));left:max(14px,env(safe-area-inset-left));display:flex;align-items:center;gap:10px;padding:8px 14px 8px 10px}
+#modechip i{width:12px;height:12px;border-radius:50%;background:var(--mode);box-shadow:0 0 12px var(--mode)}
+#modechip b{font-weight:700}
+#modechip span{color:var(--t2);font-size:13px}
+#topright{position:absolute;top:max(14px,env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));display:flex;gap:8px}
+.hbtn{border:0;padding:9px 14px;border-radius:10px;background:var(--glass);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
+.hbtn.go{background:var(--mode);color:var(--ink);font-weight:700}
+#island{position:absolute;top:max(14px,env(safe-area-inset-top));left:50%;transform:translate(-50%,-140%);padding:9px 16px;border-radius:99px;transition:transform .35s cubic-bezier(.3,1.5,.5,1);white-space:nowrap}
+#island.on{transform:translate(-50%,0)}
+.tag{position:absolute;transform:translate(-50%,-100%);padding:5px 10px;border-radius:9px;font-size:13px;white-space:nowrap}
+.tag::after{content:"";position:absolute;left:50%;bottom:-6px;width:10px;height:10px;background:inherit;transform:translateX(-50%) rotate(45deg);border-radius:2px}
+.tag.sel{box-shadow:inset 0 0 0 2px var(--mode)}
+#popover{position:absolute;width:250px;padding:12px 14px;display:grid;gap:10px}
+#popover h3{margin:0;font:700 15px var(--sans);display:flex;justify-content:space-between}
+#popover h3 span{color:var(--t3);font-weight:400;font-size:13px}
+.ws{display:grid;gap:4px}
+.ws label{display:flex;justify-content:space-between;font-size:13px;color:var(--t2)}
+.ws label b{color:var(--t1)}
+input[type=range]{width:100%;accent-color:var(--accent)}
+#hint{position:absolute;bottom:calc(16px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:8px 14px;color:var(--t2);font-size:13px;white-space:nowrap}
+/* tab menu: a horizontal strip with vertical pop-ups */
+#menu{position:absolute;left:0;right:0;bottom:0;padding:40px 0 calc(14px + env(safe-area-inset-bottom));background:linear-gradient(rgba(14,14,16,0),rgba(14,14,16,.8) 45%);transform:translateY(105%);transition:transform .35s cubic-bezier(.3,1.25,.5,1)}
+#menu.open{transform:none}
+#modes{display:flex;gap:6px;overflow-x:auto;padding:0 max(14px,env(safe-area-inset-left)) 10px;scrollbar-width:none}
+.mode{flex:0 0 auto;display:flex;align-items:center;gap:7px;border:0;border-radius:99px;padding:6px 12px 6px 7px;background:var(--glass);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);white-space:nowrap;font-size:13px}
+.mode kbd{padding:0 5px}
+.mode[aria-pressed=true]{background:var(--mc);color:var(--ink);font-weight:700}
+.mode[aria-pressed=true] kbd{background:rgba(0,0,0,.15);color:var(--ink);border-color:rgba(0,0,0,.2)}
+#strip{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px max(14px,env(safe-area-inset-left)) 6px;scrollbar-width:thin}
+.card{position:relative;flex:0 0 172px;scroll-snap-align:start;border:0;text-align:left;padding:0;border-radius:14px;background:var(--glass);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);overflow:hidden;transition:transform .2s cubic-bezier(.3,1.4,.5,1)}
+.card svg{display:block;width:100%;height:92px;background:var(--pop)}
+.card b{display:block;padding:9px 12px 0;font-size:14px}
+.card span{display:block;padding:2px 12px 11px;color:var(--t2);font-size:12.5px;line-height:1.35;min-height:44px}
+.card[aria-expanded=true],.card:focus-visible{outline:0;box-shadow:inset 0 0 0 2px var(--mode);transform:translateY(-3px)}
+#sub{position:absolute;width:220px;padding:6px;display:grid;gap:2px;transform-origin:bottom center;animation:pop .25s cubic-bezier(.3,1.5,.5,1)}
+@keyframes pop{from{transform:scale(.85) translateY(10px);opacity:0}}
+#sub button{display:grid;grid-template-columns:40px 1fr;gap:10px;align-items:center;border:0;background:none;text-align:left;padding:6px;border-radius:9px}
+#sub button:hover,#sub button:focus-visible{background:var(--sel);outline:0}
+#sub svg{width:40px;height:40px;border-radius:8px;background:var(--pop)}
+#sub small{display:block;color:var(--t3);font-size:12px}
+#menuhead{display:flex;justify-content:space-between;align-items:center;padding:0 max(14px,env(safe-area-inset-left)) 8px;color:var(--t2);font-size:12.5px}
+@media(max-width:600px){.card{flex-basis:140px}.card svg{height:72px}#popover{width:210px}#hint,#modetip,#menuhead span+span{display:none}#island{top:64px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+
+<svg id="scene" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice" aria-label="The scene"></svg>
+
+<section id="start" aria-label="Start a new game">
+  <h1>What's your idea?</h1>
+  <p class="lead">Begin with the thing you can already picture. Everything else (a level around it, sounds, screens) comes when you want it, from the Tab menu.</p>
+  <div class="starts" id="starts"></div>
+  <small>Draft for the Beverly overhaul (2026-12-01). Pictures are placeholders drawn for the mock-up.</small>
+</section>
+
+<div id="hud" hidden>
+  <div id="modechip" class="glass"><i></i><b id="modename">Level</b><span id="modetip">Tab: things to add</span></div>
+  <div id="island" class="glass"></div>
+  <div id="topright"><button class="hbtn" id="new">New</button><button class="hbtn go" id="menubtn">Tab menu</button></div>
+  <div id="tags"></div>
+  <div id="popover" class="glass" hidden></div>
+  <div id="hint" class="glass">Click a label to change it · <kbd>Tab</kbd> things to add · in the menu, <kbd>1</kbd>–<kbd>8</kbd> change mode</div>
+  <div id="menu" aria-label="Tab menu">
+    <div id="menuhead"><span id="menutitle"></span><span><kbd>←</kbd> <kbd>→</kbd> browse · <kbd>↑</kbd> open · <kbd>Esc</kbd> close</span></div>
+    <div id="modes"></div>
+    <div id="strip"></div>
+  </div>
+  <div id="sub" class="glass" hidden></div>
+</div>
+
+<script>
+{
+const $ = (id) => document.getElementById(id);
+// ---------- Small vector thumbnails (a glyph per kind of thing) ----------
+const G = {
+  box: (c) => `<path d="M30 34l20-10 20 10v24L50 68 30 58z" fill="${c}" opacity=".9"/><path d="M30 34l20 10 20-10M50 44v24" stroke="#0E0E10" stroke-width="2" fill="none"/>`,
+  hill: (c) => `<path d="M8 70 34 38l14 14 14-22 30 40z" fill="${c}"/><circle cx="76" cy="24" r="6" fill="#F3F3F1" opacity=".7"/>`,
+  wave: (c) => `<path d="M6 46q11-12 22 0t22 0 22 0 22 0M6 60q11-12 22 0t22 0 22 0 22 0" stroke="${c}" stroke-width="5" fill="none" stroke-linecap="round"/>`,
+  tree: (c) => `<rect x="47" y="50" width="6" height="22" fill="#8a6a4a"/><circle cx="50" cy="40" r="18" fill="${c}"/><circle cx="36" cy="54" r="10" fill="${c}" opacity=".7"/>`,
+  bulb: (c) => `<circle cx="50" cy="38" r="16" fill="${c}"/><rect x="43" y="56" width="14" height="10" rx="2" fill="#B0B0B6"/><path d="M50 10v6M24 38h6M70 38h6M31 19l4 4M69 19l-4 4" stroke="${c}" stroke-width="3" stroke-linecap="round"/>`,
+  door: (c) => `<rect x="34" y="16" width="32" height="56" rx="3" fill="${c}"/><circle cx="59" cy="46" r="3" fill="#0E0E10"/>`,
+  person: (c) => `<circle cx="50" cy="24" r="10" fill="${c}"/><path d="M34 74V48q0-10 16-10t16 10v26z" fill="${c}"/>`,
+  car: (c) => `<path d="M14 54h72v-8l-12-4-10-12H36l-10 12-12 4z" fill="${c}"/><circle cx="32" cy="58" r="8" fill="#0E0E10" stroke="${c}" stroke-width="3"/><circle cx="68" cy="58" r="8" fill="#0E0E10" stroke="${c}" stroke-width="3"/>`,
+  panel: (c) => `<rect x="16" y="20" width="68" height="44" rx="6" fill="none" stroke="${c}" stroke-width="4"/><rect x="24" y="28" width="30" height="8" rx="3" fill="${c}"/><rect x="24" y="44" width="52" height="6" rx="3" fill="${c}" opacity=".5"/>`,
+  note: (c) => `<path d="M40 64V22l30-6v40" stroke="${c}" stroke-width="5" fill="none"/><circle cx="34" cy="64" r="8" fill="${c}"/><circle cx="64" cy="58" r="8" fill="${c}"/>`,
+  flame: (c) => `<path d="M50 14q20 22 16 40a16 16 0 0 1-32 0q0-12 10-20 0 10 6 12 4-14 0-32z" fill="${c}"/>`,
+  film: (c) => `<rect x="14" y="24" width="72" height="40" rx="4" fill="${c}"/><path d="M14 32h72M14 56h72" stroke="#0E0E10" stroke-width="3" stroke-dasharray="6 6"/>`,
+  pin: (c) => `<circle cx="50" cy="40" r="12" fill="none" stroke="${c}" stroke-width="4"/><circle cx="50" cy="40" r="4" fill="${c}"/><path d="M50 52v18" stroke="${c}" stroke-width="4"/>`,
+  noodle: (c) => `<circle cx="22" cy="60" r="7" fill="${c}"/><circle cx="78" cy="28" r="7" fill="${c}"/><path d="M22 60C50 60 50 28 78 28" stroke="${c}" stroke-width="4" fill="none"/>`,
+};
+const thumb = (g, c, w = 100, h = 92) => `<svg viewBox="0 0 100 92" preserveAspectRatio="xMidYMid meet" width="${w}" height="${h}" aria-hidden="true">${G[g](c)}</svg>`;
+
+// ---------- Modes (what were the tabs) and what each offers in the Tab menu ----------
+// [name, colour, accent, items: [name, glyph, description, [variants: [name, description]]]]
+const MODES = [
+  ["Level", "#FFD60A", "#8C7DFF", [
+    ["Shapes", "box", "Blocks to build with. They're colliders too.", [["Box", "Walls, floors, crates"], ["Ramp", "Slopes and kickers"], ["Stairs", "Steps between floors"], ["Cylinder", "Pillars and pipes"]]],
+    ["Terrain", "hill", "Sculpt the ground under everything.", [["Raise", "Hills and mounds"], ["Smooth", "Soften what's there"], ["Paint", "Grass, rock, sand"]]],
+    ["Water", "wave", "Lakes, rivers and seas that move.", [["Lake", "Still water in a basin"], ["River", "Flows along a curve"], ["Ocean", "Waves to the horizon"]]],
+    ["Plants", "tree", "Grass, trees and rocks, scattered or painted.", [["Grass", "A carpet that sways"], ["Trees", "Scatter along a curve"], ["Rocks", "Strewn about"]]],
+    ["Lights", "bulb", "Sun, lamps and spotlights.", [["Sun", "Time of day"], ["Lamp", "Glows all round"], ["Spot", "A cone of light"]]],
+    ["Doors and switches", "door", "Things players open, press and pull.", [["Door", "Swings on a hinge"], ["Button", "Press it with E"], ["Lever", "Pull it either way"]]],
+    ["Sockets", "pin", "Points where things snap together.", [["Socket", "A pin with a type"], ["Snap rule", "What fits where"]]],
+    ["Noodles", "noodle", "Wire one thing to another.", [["Noodle", "Switch to lamp, button to door"], ["Timer", "Wait, then pass it on"]]],
+  ]],
+  ["Characters", "#FF6EB4", "#2BF0C8", [
+    ["Body", "person", "Shape, height and build.", [["Hero", "The player's own"], ["Crowd", "Many, varied"]]],
+    ["Outfits", "panel", "Clothes and gear on sockets.", [["Hat", "On the head socket"], ["Backpack", "On the back socket"]]],
+    ["Moves", "wave", "Walk, run, jump and climb.", [["Walk and run", "Speed and feel"], ["Jump", "Height and air control"]]],
+    ["Brains", "noodle", "What a character does on its own.", [["Wander", "Strolls about"], ["Follow", "Sticks with the player"]]],
+  ]],
+  ["Vehicles", "#C6FF1A", "#B34DFF", [
+    ["Bodies", "car", "Your model, or a starter to change.", [["Load a model", "GLB or DAE"], ["Starter truck", "Change anything"]]],
+    ["Wheels", "pin", "On sockets; any number of axles.", [["Wheel", "Steers, drives, brakes"], ["Track", "For tanks and diggers"]]],
+    ["Lights", "bulb", "Headlights, brake, reverse, signals.", [["Headlight", "Throws a beam"], ["Brake light", "Tail light too"], ["Turn signal", "Blinks"]]],
+    ["Exhaust", "flame", "Puffs that follow the engine.", [["Pipe", "Points any way"]]],
+    ["Hinges", "door", "Doors, flaps and arms that move.", [["Door hinge", "Opens with O"], ["Flap", "Swings freely"]]],
+  ]],
+  ["UI", "#2E4BF5", "#FFB020", [
+    ["Bars", "panel", "Health, stamina, fuel.", [["Health bar", "Follows a value"], ["Ring", "Round meter"]]],
+    ["Text", "panel", "Scores, timers and labels.", [["Score", "Counts up"], ["Timer", "Counts down"]]],
+    ["Minimap", "hill", "A small map of the level.", [["Corner map", "Turns with you"]]],
+  ]],
+  ["Audio", "#19E0FF", "#FF7A59", [
+    ["Music", "note", "Tracks and when they play.", [["Track", "Loops or plays once"], ["Mood switch", "Calm to danger"]]],
+    ["Ambience", "wave", "Wind, birds, machines.", [["Zone", "Plays inside an area"]]],
+    ["Footsteps", "note", "Per surface: grass, metal, water.", [["Surface set", "Picks by the ground"]]],
+  ]],
+  ["Effects", "#FF8A1F", "#1EA7FF", [
+    ["Fire", "flame", "Flames, embers and heat.", [["Campfire", "Small and steady"], ["Blaze", "Spreads"]]],
+    ["Smoke", "wave", "Puffs, plumes and fog.", [["Plume", "Rises and fades"]]],
+    ["Sparks", "bulb", "Hits, welding and magic.", [["Burst", "Once"], ["Shower", "Keeps going"]]],
+  ]],
+  ["Screens", "#B77BFF", "#D8FF4A", [
+    ["Title", "panel", "The first thing players see.", [["Title screen", "Start, settings, quit"]]],
+    ["Pause", "panel", "What Esc brings up.", [["Pause menu", "Resume, settings"]]],
+    ["Results", "panel", "Score and medals at the end.", [["Results", "Stars and times"]]],
+  ]],
+  ["Animatics", "#E9E7E2", "#19D3C5", [
+    ["Shots", "film", "Camera shots for a scene.", [["Shot", "Where the camera looks"], ["Move", "Dolly or orbit"]]],
+    ["Dialogue", "panel", "Lines and who says them.", [["Line", "Text and voice"]]],
+  ]],
+];
+
+// ---------- Starting points ----------
+const STARTS = [
+  ["Character", "#FF6EB4", "person", "Someone to play or meet: shape them, dress them, make them move.", []],
+  ["Vehicle", "#C6FF1A", "car", "Something to drive: load your model, place lights, tune how it handles.", []],
+  ["Landscape", "#FFD60A", "hill", "A place to explore. Pick where it is:", ["On land", "Underwater", "In the sky", "In space"]],
+  ["Interior", "#B77BFF", "door", "A room or building: walls, doors, lights and things that switch.", []],
+];
+$("starts").innerHTML = STARTS.map(([n, c, g, d, chips]) =>
+  `<button class="start" style="--c:${c}" data-start="${n}">${thumb(g, c, "100%", 150)}<b>${n}</b><span>${d}</span>` +
+  (chips.length ? `<span class="chips">${chips.map((x) => `<span role="button" tabindex="0" class="chip" data-where="${x}">${x}</span>`).join("")}</span>` : "") + `</button>`).join("");
+
+// ---------- The scene for each start (placeholder art) ----------
+const SKY = { "On land": ["#7fc4ff", "#d9f0ff", ["#4f9a4a", "#3f7f3d", "#2f6a33"]], "Underwater": ["#0b3a63", "#1c6e9a", ["#c8b27a", "#a8925e", "#7f6d45"]],
+  "In the sky": ["#ff9a6b", "#ffd6a8", ["#ffffff", "#f0e8ff", "#dcd2f5"]], "In space": ["#05060d", "#14162a", ["#9a9aa6", "#77778a", "#55556a"]] };
+function scene(kind, where) {
+  let s = "", tags = [];
+  if (kind === "Landscape") {
+    const [a, b, [h1, h2, h3]] = SKY[where];
+    s += `<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="1600" height="900" fill="url(#sky)"/>`;
+    if (where === "In space") for (let i = 0, r = 7; i < 120; i++) { r = r * 16807 % 2147483647; s += `<circle cx="${r % 1600}" cy="${(r >> 8) % 520}" r="${1 + r % 2}" fill="#fff" opacity=".7"/>`; }
+    if (where === "In space") s += `<circle cx="1260" cy="190" r="110" fill="#e96b4a"/><path d="M1150 190a110 30 0 0 0 220 0" fill="none" stroke="#f3c07a" stroke-width="10"/>`;
+    if (where === "In the sky") s += `<g fill="#fff" opacity=".85"><ellipse cx="300" cy="200" rx="160" ry="40"/><ellipse cx="1200" cy="140" rx="200" ry="44"/></g>`;
+    if (where === "On land") s += `<circle cx="1300" cy="160" r="70" fill="#fff6c8"/>`;
+    s += `<path d="M0 560 260 430 520 520 820 400 1120 500 1400 420 1600 470V900H0z" fill="${h1}" opacity=".7"/>`;
+    s += `<path d="M0 650 340 560 700 640 1040 560 1400 640 1600 600V900H0z" fill="${h2}"/>`;
+    s += `<path d="M0 760 400 700 800 760 1200 700 1600 740V900H0z" fill="${h3}"/>`;
+    if (where === "Underwater") for (let i = 0; i < 9; i++) s += `<path d="M${180 + i * 150} 900q-30-120 10-240" stroke="#2f8a5a" stroke-width="12" fill="none" stroke-linecap="round"/><circle cx="${210 + i * 150}" cy="${300 + (i * 97) % 260}" r="${6 + i % 3 * 3}" fill="none" stroke="#bfe6ff" stroke-width="2" opacity=".6"/>`;
+    if (where === "On land") for (let i = 0; i < 6; i++) s += `<g transform="translate(${980 + i * 70} ${600 + (i % 2) * 30})"><rect x="-6" y="0" width="12" height="60" fill="#6b4f36"/><circle cy="-10" r="${36 + i % 3 * 6}" fill="#2f7a3a"/></g>`;
+    s += `<g transform="translate(560 700)"><path d="M0 0V-90" stroke="#F3F3F1" stroke-width="5"/><path d="M0-90 50-75 0-60z" fill="var(--mode)"/></g>`;
+    s += socketWire(820, 640, 1180, 520);
+    tags = [["Spawn point", 560, 600, "Where the player starts"], ["Socket", 820, 610, "A lamp snaps here"], ["Lamp", 1180, 470, "Wired to the switch"], ["Ground", 300, 720, where]];
+  } else if (kind === "Vehicle") {
+    s += `<rect width="1600" height="900" fill="#1b1b20"/><g stroke="#2a2a31" stroke-width="2">${Array.from({ length: 20 }, (_, i) => `<path d="M${i * 90 - 300} 900 ${800 + (i - 10) * 30} 520"/>`).join("")}<path d="M0 620H1600M0 720H1600M0 840H1600"/></g>`;
+    s += `<g transform="translate(470 420)"><path d="M0 220h660v-90l-90-20-70-110H210l-90 110L0 130z" fill="#e8e8ea"/><path d="M230 20h110v90H160zM360 20h100l60 90H360z" fill="#9fc4e0" opacity=".8"/><circle cx="150" cy="230" r="70" fill="#121214" stroke="#555" stroke-width="10"/><circle cx="520" cy="230" r="70" fill="#121214" stroke="#555" stroke-width="10"/><rect x="0" y="140" width="26" height="22" rx="4" fill="#fff3b0"/><rect x="636" y="140" width="24" height="22" rx="4" fill="#ff2a1a"/></g>`;
+    s += socketWire(680, 520, 483, 571);
+    tags = [["Headlight", 483, 545, "Points forward"], ["Brake light", 1118, 545, "Tail light too"], ["Front wheel", 620, 600, "Steers · brakes"], ["Switch", 680, 495, "Noodle to the headlight"]];
+  } else if (kind === "Character") {
+    s += `<rect width="1600" height="900" fill="#1d1620"/><ellipse cx="800" cy="760" rx="300" ry="60" fill="#2b2230"/><ellipse cx="800" cy="760" rx="300" ry="60" fill="none" stroke="#FF6EB4" stroke-opacity=".4" stroke-width="3"/>`;
+    s += `<g transform="translate(800 330)"><circle r="70" fill="#f2c9a8"/><path d="M-110 420V150q0-80 110-80t110 80v270z" fill="#FF6EB4"/><rect x="-90" y="420" width="70" height="20" fill="#2b2230"/><rect x="20" y="420" width="70" height="20" fill="#2b2230"/></g>`;
+    s += `<circle cx="800" cy="250" r="12" fill="none" stroke="#2BF0C8" stroke-width="4"/><circle cx="910" cy="560" r="12" fill="none" stroke="#2BF0C8" stroke-width="4"/><circle cx="690" cy="470" r="12" fill="none" stroke="#2BF0C8" stroke-width="4"/>`;
+    tags = [["Head socket", 800, 235, "Hats, helmets"], ["Hand socket", 910, 545, "Tools, torches"], ["Back socket", 690, 455, "Packs, wings"], ["Hero", 800, 860, "Height: Average"]];
+  } else {
+    s += `<rect width="1600" height="900" fill="#2a2433"/><path d="M300 120h1000v520H300z" fill="#3a3346"/><path d="M0 900 300 640h1000l300 260z" fill="#4a3f38"/><path d="M0 0 300 120v520L0 900zM1600 0l-300 120v520l300 260z" fill="#332c3d"/>`;
+    s += `<rect x="640" y="340" width="150" height="300" rx="6" fill="#B77BFF"/><circle cx="765" cy="490" r="8" fill="#2a2433"/><path d="M1080 120v80" stroke="#888" stroke-width="4"/><circle cx="1080" cy="220" r="26" fill="#ffe9a8"/>`;
+    s += socketWire(460, 420, 1080, 220);
+    tags = [["Door", 715, 325, "Opens with E"], ["Wall switch", 460, 395, "Noodle to the lamp"], ["Ceiling lamp", 1080, 175, "On when switched"], ["Room", 1300, 680, "Size: Small"]];
+  }
+  $("scene").innerHTML = s;
+  return tags;
+}
+function socketWire(x1, y1, x2, y2) {
+  return `<path d="M${x1} ${y1}C${x1 + 160} ${y1} ${x2 - 160} ${y2} ${x2} ${y2}" stroke="#F3F3F1" stroke-width="6" fill="none" stroke-linecap="round" opacity=".9"/>` +
+    `<circle cx="${x1}" cy="${y1}" r="13" fill="#0E0E10" stroke="var(--mode)" stroke-width="5"/><circle cx="${x2}" cy="${y2}" r="13" fill="#0E0E10" stroke="var(--mode)" stroke-width="5"/>`;
+}
+
+// Labels live in the scene: placed in the SVG's own coordinates, so they stay on their things at any window size.
+let tags = [], picked = null;
+function place() {
+  const svg = $("scene"), m = svg.getScreenCTM(); if (!m) return;
+  const pt = svg.createSVGPoint();
+  $("tags").innerHTML = tags.map(([n, x, y], i) => { pt.x = x; pt.y = y; const p = pt.matrixTransform(m);
+    return `<button class="tag glass${picked === i ? " sel" : ""}" data-tag="${i}" style="left:${p.x}px;top:${p.y}px">${n}</button>`; }).join("");
+  const pop = $("popover");
+  if (picked == null) { pop.hidden = true; return; }
+  const [n, x, y, note] = tags[picked]; pt.x = x; pt.y = y; const p = pt.matrixTransform(m);
+  pop.hidden = false;
+  pop.innerHTML = `<h3>${n}<span>${note}</span></h3>` + [["Size", ["Small", "Medium", "Large"], 1], ["Colour", ["Cool", "Plain", "Warm"], 2]]
+    .map(([l, w, v], k) => `<div class="ws"><label for="r${k}">${l}<b id="w${k}">${w[v]}</b></label><input id="r${k}" type="range" min="0" max="2" value="${v}" data-words="${w.join("|")}"></div>`).join("") +
+    `<small style="color:var(--t3)">Settings sit next to the thing, not in a side panel.</small>`;
+  pop.style.left = Math.min(innerWidth - pop.offsetWidth - 14, Math.max(14, p.x + 24)) + "px";
+  pop.style.top = Math.min(innerHeight - pop.offsetHeight - 14, Math.max(70, p.y + 10)) + "px";
+}
+$("tags").addEventListener("click", (e) => { const t = e.target.closest("[data-tag]"); if (!t) return; picked = picked === +t.dataset.tag ? null : +t.dataset.tag; place(); });
+$("popover").addEventListener("input", (e) => { const w = e.target.dataset.words.split("|"); $("w" + e.target.id.slice(1)).textContent = w[e.target.value]; });
+new ResizeObserver(place).observe(document.body);
+
+// ---------- Mode, island, Tab menu ----------
+let mode = 0, menuOpen = false, openCard = null;
+function setMode(i) {
+  mode = i; const [n, c, a] = MODES[i];
+  document.documentElement.style.setProperty("--mode", c); document.documentElement.style.setProperty("--accent", a);
+  $("modename").textContent = n;
+  $("menutitle").textContent = `${n}: things to add`;
+  $("modes").innerHTML = MODES.map(([m, mc], k) => `<button class="mode" style="--mc:${mc}" data-mode="${k}" aria-pressed="${k === i}"><kbd>${k + 1}</kbd>${m}</button>`).join("");
+  $("strip").innerHTML = MODES[i][3].map(([name, g, d], k) => `<button class="card" data-card="${k}" aria-expanded="false">${thumb(g, c, "100%", 92)}<b>${name}</b><span>${d}</span></button>`).join("");
+  $("strip").scrollTo({ left: 0 }); closeSub();
+}
+function island(text) { const el = $("island"); el.textContent = text; el.classList.add("on"); clearTimeout(island.t); island.t = setTimeout(() => el.classList.remove("on"), 1800); }
+function toggleMenu(on = !menuOpen) {
+  menuOpen = on; $("menu").classList.toggle("open", on); $("hint").hidden = on;
+  $("menubtn").textContent = on ? "Close menu" : "Tab menu";
+  if (on) $("strip").querySelector(".card")?.focus({ preventScroll: true }); else closeSub();
+}
+function closeSub() { $("sub").hidden = true; openCard = null; document.querySelectorAll(".card").forEach((c) => c.setAttribute("aria-expanded", false)); }
+function openSub(k) {
+  if (openCard === k) return closeSub();
+  closeSub(); openCard = k;
+  const card = $("strip").querySelector(`[data-card="${k}"]`), [name, g, , variants] = MODES[mode][3][k], c = MODES[mode][1];
+  card.setAttribute("aria-expanded", true);
+  const sub = $("sub"); sub.hidden = false;
+  sub.innerHTML = variants.map(([v, d]) => `<button data-v="${v}">${thumb(g, c, 40, 40)}<span>${v}<small>${d}</small></span></button>`).join("");
+  const r = card.getBoundingClientRect();
+  sub.style.left = Math.min(innerWidth - sub.offsetWidth - 10, Math.max(10, r.left + r.width / 2 - sub.offsetWidth / 2)) + "px";
+  sub.style.top = r.top - sub.offsetHeight - 10 + "px";
+  sub.querySelector("button").focus({ preventScroll: true });
+}
+$("modes").addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (b) { setMode(+b.dataset.mode); island(`${MODES[mode][0]} mode`); } });
+$("strip").addEventListener("click", (e) => { const b = e.target.closest("[data-card]"); if (b) openSub(+b.dataset.card); });
+$("strip").addEventListener("scroll", closeSub);
+$("sub").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (!b) return; island(`Placed ${b.dataset.v}: drag it into place`); toggleMenu(false); });
+$("menubtn").addEventListener("click", () => toggleMenu());
+addEventListener("keydown", (e) => {
+  if ($("hud").hidden) return;
+  if (e.key === "Tab") { e.preventDefault(); toggleMenu(); return; }
+  if (e.key === "Escape") { if (!$("sub").hidden) closeSub(); else if (menuOpen) toggleMenu(false); else { picked = null; place(); } return; }
+  if (!menuOpen) return;
+  if (/^[1-8]$/.test(e.key)) { setMode(+e.key - 1); island(`${MODES[mode][0]} mode`); $("strip").querySelector(".card")?.focus(); return; }
+  const cards = [...document.querySelectorAll(".card")], at = cards.indexOf(document.activeElement);
+  if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && at >= 0) {
+    e.preventDefault(); closeSub();
+    const next = cards[Math.max(0, Math.min(cards.length - 1, at + (e.key === "ArrowRight" ? 1 : -1)))];
+    next.focus(); next.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
+  }
+  if ((e.key === "ArrowUp" || e.key === "Enter") && at >= 0) { e.preventDefault(); openSub(at); }
+  if (e.key === "ArrowDown" && !$("sub").hidden) { e.preventDefault(); const k = openCard; closeSub(); cards[k]?.focus(); }
+});
+
+// ---------- Start ----------
+function begin(kind, where = "On land") {
+  $("start").hidden = true; $("hud").hidden = false;
+  setMode({ Character: 1, Vehicle: 2 }[kind] ?? 0);
+  tags = scene(kind, where); picked = null; place();
+  island(kind === "Landscape" ? `New landscape: ${where.toLowerCase()}` : `New ${kind.toLowerCase()}`);
+}
+$("starts").addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-where]"); const card = e.target.closest("[data-start]"); if (!card) return;
+  begin(card.dataset.start, chip ? chip.dataset.where : "On land");
+});
+$("starts").addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.dataset.where) { e.preventDefault(); begin("Landscape", e.target.dataset.where); } });
+$("new").addEventListener("click", () => { toggleMenu(false); $("hud").hidden = true; $("start").hidden = false; });
+setMode(0);
+}
+</script>
