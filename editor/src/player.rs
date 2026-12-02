@@ -57,13 +57,13 @@ pub fn run(extra: fn(&mut App)) {
     extra(&mut app);
     if let Some(t) = test { crate::scripted::add(&mut app, &dir, &t, &level, record); }
     app.add_plugins((PlayPlugin, crate::paint::PaintPlugin, crate::grass::GrassPlugin, crate::perf::PerfPlugin, crate::shader::ShaderPlugin, crate::bake::BakePlugin(crate::bake::Bakes::new(crate::bake::Bakes::default_root(), Some(dir.join("bakes"))))))
-    .insert_resource(ClearColor(Color::srgb(0.045, 0.04, 0.055)))
+    .insert_resource(ClearColor(Color::BLACK))
     .insert_resource(GlobalAmbientLight { color: Color::srgb(0.85, 0.88, 1.0), brightness: 500.0, ..default() })
     .init_resource::<ModelLib>()
     .init_resource::<crate::sound::Sounds>()
-    .insert_resource(Game { level, geo: Geometry::default(), started: false })
+    .insert_resource(Game { geo: Geometry { ground: level.lighting.ground == crate::level::GroundKind::Endless, ..default() }, level, started: false })
     .add_systems(Startup, (shapes::setup, setup).chain())
-    .add_systems(Update, (models::build_geometry, stage, models::fill_models, scattered, start, cursor, hear, paint, grass).chain());
+    .add_systems(Update, (models::build_geometry, stage, world::follow_ground, models::fill_models, scattered, start, cursor, hear, paint, grass).chain());
     // a scripted test that failed quits with code 1
     if let AppExit::Error(code) = app.run() { std::process::exit(code.get() as i32); }
 }
@@ -90,11 +90,23 @@ fn setup(
 }
 
 /// The sun and fill light as the level says, as the zones the camera is in change it.
-fn stage(game: Res<Game>, mut applied: Local<Option<crate::level::Lighting>>, mut sun: Query<(&mut DirectionalLight, &mut Transform), With<world::Sun>>, mut fill: ResMut<GlobalAmbientLight>, cam: Query<&GlobalTransform, With<PlayCamera>>) {
-    if sun.is_empty() { return; }
+#[allow(clippy::too_many_arguments)]
+fn stage(
+    game: Res<Game>,
+    mut applied: Local<Option<crate::level::Lighting>>,
+    mut sun: Query<(&mut DirectionalLight, &mut Transform), With<world::Sun>>,
+    mut fill: ResMut<GlobalAmbientLight>,
+    cam: Query<&GlobalTransform, With<PlayCamera>>,
+    mut clear: ResMut<ClearColor>,
+    mats: Option<Res<world::Mats>>,
+    mut assets: ResMut<Assets<StandardMaterial>>,
+    mut ground: Query<&mut Visibility, With<world::StageGround>>,
+) {
+    let Some(mats) = mats.filter(|_| !sun.is_empty()) else { return };
     let l = game.level.lighting_at(cam.iter().next().map_or(Vec3::ZERO, |t| t.translation()));
     if applied.as_ref() == Some(&l) { return; }
     world::light_stage(&l, true, &mut sun, &mut fill);
+    world::sky_and_ground(&l, &mut clear, &mats, &mut assets, &mut ground);
     *applied = Some(l);
 }
 

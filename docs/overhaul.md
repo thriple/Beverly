@@ -81,8 +81,8 @@ The user's list (2026-12-02): a black empty sky, endless ground, a simple proced
 vehicle with its controls, maybe the grass brush (built), a welcome screen with START, a countdown, a finish line that
 counts laps (3 by default) and a WINNER overlay.
 
-7. **Endless ground and a black sky** (`world-settings`, S): endless, solid ground and an empty black sky, the
-   starters' default.
+7. **Endless ground and a black sky** (`world-settings`, S, **done 2026-12-02**): endless, solid ground and an empty
+   black sky, the default; Ground None for space. Level > Lighting > Ground and Sky.
 8. **Sockets** (`sockets`, M), then **Drive a vehicle** (`vehicle-drive`, L, on the `vehicles` branch, spec
    `docs/vehicles.md` with section 11b): the test vehicle (the user's model or a starter) with wheels, hinges and
    lights found from names, driven as in the prototype with the input map's controls, and a chase camera.

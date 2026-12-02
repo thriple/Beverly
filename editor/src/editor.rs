@@ -408,7 +408,7 @@ pub fn run(title: &str, player: &'static str, extra: fn(&mut App)) {
     app.add_plugins((crate::bake::BakePlugin(ed.bakes.clone()), EguiPlugin::default(), vector::VectorPlugin, text::TextPlugin, play::PlayPlugin, crate::paint::PaintPlugin, crate::grass::GrassPlugin, crate::perf::PerfPlugin, crate::shader::ShaderPlugin, view::grid_plugin))
         .init_resource::<models::ModelLib>()
         .insert_resource(preview::Previews::new(ed.thumbs.asked.clone()))
-        .insert_resource(ClearColor(Color::srgb(0.045, 0.04, 0.055)))
+        .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(GlobalAmbientLight { color: Color::srgb(0.85, 0.88, 1.0), brightness: 500.0, ..default() })
         .init_resource::<caps::CapsLock>()
         .init_resource::<crate::sound::Sounds>()
@@ -438,7 +438,7 @@ pub fn run(title: &str, player: &'static str, extra: fn(&mut App)) {
                 edit::stage,
                 edit::nav_overlay.run_if(audio::in_level),
                 edit::draw,
-                view::grid,
+                (view::grid, crate::world::follow_ground),
                 view::apply_viewport,
                 edit::commit,
                 edit::close_requested,

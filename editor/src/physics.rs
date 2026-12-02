@@ -60,9 +60,11 @@ pub fn collider(p: &Part, geo: &Geometry, body: RigidBody) -> Option<Collider> {
     })
 }
 
-/// Make the level's bodies (and the ground at y = 0). Returns them, to be despawned when play stops.
+/// Make the level's bodies (and the endless ground at y = 0, if the level has it). Returns them, to be despawned when play stops.
 pub fn spawn(commands: &mut Commands, level: &Level, geo: &Geometry) -> Vec<Entity> {
-    let mut out = vec![commands.spawn((RigidBody::Static, Collider::half_space(Vec3::Y), Transform::default())).id()];
+    // the endless ground, unless the level has none
+    let mut out = vec![];
+    if level.lighting.ground == crate::level::GroundKind::Endless { out.push(commands.spawn((RigidBody::Static, Collider::half_space(Vec3::Y), Transform::default())).id()); }
     let mut bodies: HashMap<u64, Entity> = HashMap::new();
     // a still part attached to a moving one is part of the moving body (its collider moves with it), not a body
     let carried = |p: &Part| kind(p) == Some(RigidBody::Static) && level.carrier(p.id).is_some();

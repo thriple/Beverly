@@ -117,7 +117,7 @@ pub fn tools() -> Value {
         {
             "name": "change_level",
             "title": "Change the level's settings",
-            "description": "Change the level's settings (as get_level lists them, by label or field, as change_part takes them): lighting in settings, such as {\"Interior\": true, \"Fill\": 200} or {\"Height\": 15, \"Direction\": 270}; the navigation area's in navigation, such as {\"Step\": 0.3, \"Width\": 1.2}; the project's precision in precision.",
+            "description": "Change the level's settings (as get_level lists them, by label or field, as change_part takes them): lighting in settings, such as {\"Interior\": true, \"Fill\": 200} or {\"Height\": 15, \"Direction\": 270}, and the world settings there too, such as {\"Ground\": \"None\", \"Sky\": [0, 0, 0]}; the navigation area's in navigation, such as {\"Step\": 0.3, \"Width\": 1.2}; the project's precision in precision.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

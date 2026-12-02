@@ -1,0 +1,8 @@
+// World settings: a level with no ground (Ground: None) under an empty black sky. The walker stands on a platform;
+// a crate sitting where the ground would be falls away.
+(
+    steps: [
+        (at: 0.4, shot: "start", expect: [Feet((0, 2, 6), 0.1)]),
+        (at: 1.5, shot: "fallen", expect: [Feet((0, 2, 6), 0.1), Part("Crate", (8, -10, 0), 0.5)]),
+    ],
+)

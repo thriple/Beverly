@@ -4,8 +4,22 @@ use super::*;
 /// The level panel's sections (shown when nothing is selected).
 pub const LIGHTING: &str = "LIGHTING";
 pub const SUN: &str = "SUN";
+pub const WORLD_GROUND: &str = "GROUND";
+pub const WORLD_SKY: &str = "SKY";
 
-/// The level's light: the sun, or Interior (no sun), and the fill light everywhere.
+/// What the level stands on. (Terrain and ocean come later.)
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default, Reflect)]
+pub enum GroundKind {
+    /// Solid ground at height 0 that goes on for ever.
+    #[default]
+    Endless,
+    /// No ground at all (space, or a level built only of parts).
+    #[reflect(@Label("None"))]
+    Nothing,
+}
+
+/// The level's light: the sun, or Interior (no sun), and the fill light everywhere; and its ground and sky (the
+/// world settings).
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Reflect)]
 #[reflect(Default)]
 #[serde(default)]
@@ -32,11 +46,19 @@ pub struct Lighting {
     pub brightness: f32,
     #[reflect(@Setting::toggle("Shadows").section(SUN))]
     pub shadows: bool,
+    #[reflect(@Setting::choice("Ground").section(WORLD_GROUND).help("Endless: solid ground at height 0 that goes on for ever  ·  None: nothing under the level (space)"))]
+    pub ground: GroundKind,
+    /// sRGB, 0..1.
+    #[reflect(@Setting::colour("Ground colour").section(WORLD_GROUND))]
+    pub ground_colour: [f32; 3],
+    /// sRGB, 0..1: the empty sky behind everything.
+    #[reflect(@Setting::colour("Sky").section(WORLD_SKY).help("The colour behind everything; black by default"))]
+    pub sky: [f32; 3],
 }
 
 impl Default for Lighting {
     fn default() -> Self {
-        Lighting { interior: false, fill: 500.0, fill_colour: [0.85, 0.88, 1.0], direction: 40.0, height: 54.0, colour: [1.0, 1.0, 1.0], brightness: 9000.0, shadows: true }
+        Lighting { interior: false, fill: 500.0, fill_colour: [0.85, 0.88, 1.0], direction: 40.0, height: 54.0, colour: [1.0, 1.0, 1.0], brightness: 9000.0, shadows: true, ground: GroundKind::Endless, ground_colour: [0.075, 0.068, 0.085], sky: [0.0; 3] }
     }
 }
 

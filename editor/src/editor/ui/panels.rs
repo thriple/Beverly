@@ -339,6 +339,8 @@ pub(super) fn mode_panel(ui: &mut Ui, ed: &mut Editor) {
             column(ui, 0.0, "LEVEL · LIGHTING", |ui| { settings::section(ui, &mut *l, level::LIGHTING, &mut ctx); });
             // Interior: no sun
             if !l.interior { column(ui, 0.0, level::SUN, |ui| { settings::section(ui, &mut *l, level::SUN, &mut ctx); }); }
+            column(ui, 0.0, "LEVEL · GROUND", |ui| { settings::section(ui, &mut *l, level::WORLD_GROUND, &mut ctx); });
+            column(ui, 0.0, "LEVEL · SKY", |ui| { settings::section(ui, &mut *l, level::WORLD_SKY, &mut ctx); });
         }
         LevelMode::Physics => {
             // where enemies can walk: who for, Build, and how it stands

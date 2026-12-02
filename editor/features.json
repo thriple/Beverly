@@ -784,14 +784,16 @@
    "id": "world-settings",
    "name": "World settings",
    "area": "World building",
-   "status": "planned",
+   "status": "done",
    "effort": "S",
    "needs": [
     "shapes"
    ],
    "what": "Per level, the kind of ground (endless solid ground, the default for the starters; none; terrain; ocean) and sky (an empty black sky by default; later the sky system) or interior; later wind, weather and boundaries. Space games get no ground at all.",
    "chunks": [],
-   "note": "",
+   "note": "Done 2026-12-02. Level > Lighting has GROUND (Endless or None, and its colour) and SKY (a colour, black by default). Endless ground follows the camera so it never ends, is solid in play (a half-space) and is what clicks and placing land on; None takes all three away (space). Terrain and ocean join the Ground choice when those features come; wind, weather and boundaries with theirs. Orderliness: it owns only the ground and sky, is read straight from the level's settings, and nothing else changes it. MCP: change_level {\"Ground\": \"None\", \"Sky\": [r, g, b]}, listed by get_level. Test: tests/world (no ground: a crate falls away, the walker stays on its platform).",
+   "built": "2026-12-02",
+   "build": 149,
    "order": 42,
    "first_game": true,
    "stage": "The track game"
