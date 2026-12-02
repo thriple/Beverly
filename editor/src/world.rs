@@ -22,12 +22,13 @@ pub struct PartId(pub u64);
 pub fn part_transform(p: &Part) -> Transform { Transform { translation: Vec3::from(p.pos), rotation: Quat::from_array(p.rot), scale: Vec3::from(p.size) } }
 
 /// Every part's triangles: the basic shapes' unit-box ones, and each loaded model's.
-pub struct Geometry { pub shapes: HashMap<Shape, Tris>, pub models: HashMap<String, Arc<Tris>> }
+/// `ground`: the level has the endless ground at y = 0 (rays meet it); off for a level with no ground.
+pub struct Geometry { pub shapes: HashMap<Shape, Tris>, pub models: HashMap<String, Arc<Tris>>, pub ground: bool, pub pieces: HashMap<String, Arc<Vec<crate::models::PieceInfo>>> }
 
 impl Default for Geometry {
     fn default() -> Self {
         let shapes = Shape::built().map(|s| (s, shapes::build(s))).collect();
-        Self { shapes, models: HashMap::new() }
+        Self { shapes, models: HashMap::new(), ground: true, pieces: HashMap::new() }
     }
 }
 
@@ -42,6 +43,9 @@ impl Geometry {
     pub fn sync_models(&mut self, lib: &ModelLib) {
         for (k, g) in lib.all_geo() {
             if !self.models.contains_key(k) { self.models.insert(k.clone(), g.clone()); }
+        }
+        for (k, g) in lib.all_info() {
+            if !self.pieces.contains_key(k) { self.pieces.insert(k.clone(), g.clone()); }
         }
     }
     /// The box around a part in its own space (unit box for shapes, the model's bounds for models).
@@ -148,7 +152,7 @@ impl Index {
                 if enter > t1 { break; }
             }
         }
-        ground(o, d, &mut best);
+        if geo.ground { ground(o, d, &mut best); }
         best
     }
 }
@@ -202,7 +206,7 @@ pub fn raycast(parts: &[Part], geo: &Geometry, ray: Ray3d, skip: Option<u64>, ke
         if Some(p.id) == skip || !keep(p) { continue; }
         if let Some(h) = hit_part(geo, p, o, d) { if best.as_ref().is_none_or(|b| h.t < b.t) { best = Some(h); } }
     }
-    ground(o, d, &mut best);
+    if geo.ground { ground(o, d, &mut best); }
     best
 }
 
@@ -214,6 +218,8 @@ pub struct Mats {
     cache: HashMap<[u8; 3], Handle<StandardMaterial>>,
     pub collider: Handle<StandardMaterial>,
     pub ghost: Handle<StandardMaterial>,
+    /// The endless ground's.
+    pub ground: Handle<StandardMaterial>,
     laid: HashMap<(String, [u32; 4]), Handle<StandardMaterial>>,
     shaded: HashMap<(String, [u32; 4]), Handle<ShaderMaterial>>,
     images: HashMap<String, Handle<Image>>,
@@ -316,17 +322,16 @@ impl Mats {
     }
 }
 
-/// The stage: a dark ground plane at y = 0 and the sun (`shadows` off for slow software renderers). Returns the
+/// The stage: the ground plane at y = 0 (endless: it follows the camera, see [`follow_ground`]) and the sun (`shadows` off for slow software renderers). Returns the
 /// shared materials for the caller to keep as a resource.
 pub fn setup_stage(commands: &mut Commands, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>, shadows: bool) -> Mats {
     let see_through = |c: Color| StandardMaterial { base_color: c, alpha_mode: AlphaMode::Blend, unlit: true, cull_mode: None, double_sided: true, ..default() };
     let collider = mats.add(see_through(Color::srgba(0.96, 0.86, 0.29, 0.10)));
     let ghost = mats.add(see_through(Color::srgba(0.96, 0.86, 0.29, 0.28)));
-    let shared = Mats { cache: HashMap::new(), collider, ghost, laid: HashMap::new(), shaded: HashMap::new(), images: HashMap::new(), faces: HashMap::new() };
-    commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(4000.0, 4000.0))),
-        MeshMaterial3d(mats.add(StandardMaterial { base_color: Color::srgb(0.075, 0.068, 0.085), perceptual_roughness: 1.0, ..default() })),
-    ));
+    let ground = mats.add(StandardMaterial { base_color: Color::srgb(0.075, 0.068, 0.085), perceptual_roughness: 1.0, ..default() });
+    let shared = Mats { cache: HashMap::new(), collider, ghost, ground: ground.clone(), laid: HashMap::new(), shaded: HashMap::new(), images: HashMap::new(), faces: HashMap::new() };
+    // wider than the camera sees (1 km), so its edge never shows
+    commands.spawn((StageGround, Mesh3d(meshes.add(Plane3d::default().mesh().size(4000.0, 4000.0))), MeshMaterial3d(ground)));
     commands.spawn((
         Sun,
         DirectionalLight { illuminance: 9000.0, shadow_maps_enabled: shadows, ..default() },
@@ -341,6 +346,23 @@ pub const EDITOR_ONLY: bevy::camera::visibility::RenderLayers = bevy::camera::vi
 /// The stage's sun.
 #[derive(Component)]
 pub struct Sun;
+
+/// The stage's endless ground.
+#[derive(Component)]
+pub struct StageGround;
+
+/// The endless ground stays under the camera, so it never ends (it is one colour, so nothing shows it moving).
+pub fn follow_ground(cam: Query<&GlobalTransform, With<crate::play::PlayCamera>>, mut ground: Query<&mut Transform, With<StageGround>>) {
+    let Some(at) = cam.iter().next().map(|t| t.translation()) else { return };
+    for mut tf in &mut ground { tf.translation = Vec3::new(at.x, 0.0, at.z); }
+}
+
+/// The level's sky and ground: the sky's colour behind everything, and the ground shown in its colour, or not at all.
+pub fn sky_and_ground(l: &level::Lighting, clear: &mut ClearColor, mats: &Mats, assets: &mut Assets<StandardMaterial>, ground: &mut Query<&mut Visibility, With<StageGround>>) {
+    clear.0 = Color::srgb(l.sky[0], l.sky[1], l.sky[2]);
+    if let Some(mut m) = assets.get_mut(&mats.ground) { m.base_color = Color::srgb(l.ground_colour[0], l.ground_colour[1], l.ground_colour[2]); }
+    for mut v in ground.iter_mut() { *v = if l.ground == level::GroundKind::Endless { Visibility::Inherited } else { Visibility::Hidden }; }
+}
 
 /// Light the stage as the level says: its sun (dark for Interior) and the fill light. `shadows`: false turns the
 /// sun's shadows off whatever the level says (slow software renderers).
@@ -409,8 +431,10 @@ pub fn spawn_visual(commands: &mut Commands, p: &Part, k: &mut Looks, editor: bo
             let path = p.model.as_ref()?;
             models.request(server, path);
             if !p.visible && !editor { return None; }
-            // its meshes come under it once the model has loaded (models::fill_models)
-            Some(commands.spawn((tf, Visibility::default(), crate::models::ModelRoot { path: path.clone(), tint: p.color })).id())
+            // its meshes come under it once the model has loaded (models::fill_models); a vehicle's fittings now
+            let root = commands.spawn((tf, Visibility::default(), crate::models::ModelRoot { path: path.clone(), tint: p.color })).id();
+            if p.vehicle.is_some() { crate::vehicle::show::spawn_fittings(commands, root, p, meshes, assets); }
+            Some(root)
         }
         s => {
             if !p.visible && !editor { return None; }
@@ -444,6 +468,19 @@ pub fn spawn_visual(commands: &mut Commands, p: &Part, k: &mut Looks, editor: bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// World settings: rays meet the endless ground at y = 0 only when the level has it (Ground: None has none).
+    #[test]
+    fn rays_meet_the_ground_only_when_there_is_one() {
+        let mut geo = Geometry::default();
+        let down = Ray3d::new(Vec3::new(3.0, 10.0, -2.0), Dir3::NEG_Y);
+        let hit = raycast(&[], &geo, down, None, |_| true).expect("the endless ground");
+        assert!(hit.part.is_none() && hit.point.distance(Vec3::new(3.0, 0.0, -2.0)) < 1e-4);
+        assert!(Index::new(&[], &geo).raycast(&[], &geo, down, None, |_| true).is_some());
+        geo.ground = false;
+        assert!(raycast(&[], &geo, down, None, |_| true).is_none());
+        assert!(Index::new(&[], &geo).raycast(&[], &geo, down, None, |_| true).is_none());
+    }
 
     /// The index walks only the cells a ray crosses: it must find what testing every part finds, ray for ray.
     #[test]

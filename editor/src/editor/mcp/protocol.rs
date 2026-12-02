@@ -117,7 +117,7 @@ pub fn tools() -> Value {
         {
             "name": "change_level",
             "title": "Change the level's settings",
-            "description": "Change the level's settings (as get_level lists them, by label or field, as change_part takes them): lighting in settings, such as {\"Interior\": true, \"Fill\": 200} or {\"Height\": 15, \"Direction\": 270}; the navigation area's in navigation, such as {\"Step\": 0.3, \"Width\": 1.2}; the project's precision in precision.",
+            "description": "Change the level's settings (as get_level lists them, by label or field, as change_part takes them): lighting in settings, such as {\"Interior\": true, \"Fill\": 200} or {\"Height\": 15, \"Direction\": 270}, and the world settings there too, such as {\"Ground\": \"None\", \"Sky\": [0, 0, 0]}; the navigation area's in navigation, such as {\"Step\": 0.3, \"Width\": 1.2}; the project's precision in precision.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -248,6 +248,41 @@ pub fn tools() -> Value {
             "title": "Delete a part",
             "description": "Delete a part, by id or name, and its wires.",
             "inputSchema": part,
+        },
+        {
+            "name": "add_socket",
+            "title": "Add a socket to a part",
+            "description": "Put a socket (a named attachment point, shown as a pin) on a part: other parts snap onto it by a socket of their own (snap_socket), meeting it face to face, and are then attached to it. position is in the world, on the part's surface; out is the way it faces (default straight up), pointing out of the part. type says what fits: a socket of the same type (wheel, crate, seat...), or any socket when either has none. It stays on its face when the part is resized. On a vehicle, a socket of type Headlight, Brake light, Reverse light, Turn signal, Interior light or Exhaust is a fitting (the prototype's placed parts): drawn as a lamp or a pipe and, while driving, lit with what it follows (headlights while powered, brake lights dim then bright when braking, reverse lights reversing, turn signals blinking on the side it steers toward, the interior light with the doors open) or smoking (an exhaust, with an engine); it points along out. get_part lists a part's sockets, where they are and what is on each.",
+            "inputSchema": {"type": "object", "properties": {
+                "part": {"type": ["integer", "string"], "description": "The part, by id or name."},
+                "position": {"type": "array", "items": {"type": "number"}, "description": "[x, y, z] in the world."},
+                "out": {"type": "array", "items": {"type": "number"}, "description": "[x, y, z]: the way it faces. Default [0, 1, 0]."},
+                "socket": {"type": "string", "description": "Its name (default Socket 1, Socket 2...)."},
+                "type": {"type": "string", "description": "What fits it (empty: anything)."}
+            }, "required": ["part", "position"]},
+        },
+        {
+            "name": "change_socket",
+            "title": "Change a socket",
+            "description": "Change a part's socket: its type, its name (rename), where it is (position, in the world) or which way it faces (out).",
+            "inputSchema": {"type": "object", "properties": {
+                "part": {"type": ["integer", "string"]}, "socket": {"type": "string"}, "rename": {"type": "string"}, "type": {"type": "string"},
+                "position": {"type": "array", "items": {"type": "number"}}, "out": {"type": "array", "items": {"type": "number"}}
+            }, "required": ["part", "socket"]},
+        },
+        {
+            "name": "remove_socket",
+            "title": "Remove a socket",
+            "description": "Take a socket off a part (a part snapped onto it stays where it is, still attached).",
+            "inputSchema": {"type": "object", "properties": {"part": {"type": ["integer", "string"]}, "socket": {"type": "string"}}, "required": ["part", "socket"]},
+        },
+        {
+            "name": "snap_socket",
+            "title": "Snap a part onto a socket",
+            "description": "Move part `part` so its socket `socket` meets part `to`'s socket `to_socket` face to face, and attach it to `to` (it goes where that part goes), as dragging one pin onto another does. Only its position, turn and parent change. Refused, saying why, when the types don't fit, that socket already has another part on it, or `to` is attached to `part`.",
+            "inputSchema": {"type": "object", "properties": {
+                "part": {"type": ["integer", "string"]}, "socket": {"type": "string"}, "to": {"type": ["integer", "string"]}, "to_socket": {"type": "string"}
+            }, "required": ["part", "socket", "to", "to_socket"]},
         },
         {
             "name": "wire",
@@ -557,7 +592,7 @@ pub fn tools() -> Value {
         {
             "name": "get_play",
             "title": "Play state",
-            "description": "While testing: the player (feet, and for the built-in walker its velocity, whether it stands on something, which way it faces and the part it stands on with that part's surface tags; the Zone parts it is in, and gravity there as a share of the level's), where every moving part is now, and every loose part (where it is, how far it has moved, whether it is asleep: at rest until something touches it).",
+            "description": "While driving a vehicle (a model part with Vehicle and Player drives on), player.driving gives its name, speed in km/h, power (Off, Accessory, Starting, On), steering in degrees, whether it is braking, reversing, on the handbrake or in the air, and how many wheels touch the ground; press_keys drives it (Forward, Back, Left, Right, Jump for the handbrake, F to switch it on: tap twice). While testing: the player (feet, and for the built-in walker its velocity, whether it stands on something, which way it faces and the part it stands on with that part's surface tags; the Zone parts it is in, and gravity there as a share of the level's), where every moving part is now, and every loose part (where it is, how far it has moved, whether it is asleep: at rest until something touches it).",
             "inputSchema": none,
         },
         {
@@ -877,6 +912,10 @@ mod tests {
                 "add_part",
                 "change_part",
                 "delete_part",
+                "add_socket",
+                "change_socket",
+                "remove_socket",
+                "snap_socket",
                 "wire",
                 "lay_texture",
                 "paint_stroke",

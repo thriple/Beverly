@@ -27,6 +27,7 @@ mod mix;
 mod paint;
 mod project;
 mod shape;
+mod socket;
 mod sound;
 mod track;
 mod world;
@@ -39,6 +40,7 @@ pub use mix::shown;
 pub use paint::*;
 pub use project::*;
 pub use shape::*;
+pub use socket::*;
 pub use sound::*;
 pub use track::{Stamps, Tracked};
 pub use world::*;
@@ -194,6 +196,13 @@ pub struct Part {
     /// The pen curve whose scatter made this part (`curve.rs`, `pen.rs`): it is made again when the curve changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scatter: Option<u64>,
+    /// A model part that is a vehicle: how it drives (`vehicle/`). Its wheels and lights come from the model's names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[reflect(@Setting::optional("Vehicle", "Not a vehicle", "A vehicle").section(crate::vehicle::VEHICLE).help("A model with wheels (named wheel, tyre or tire) can be driven in play"))]
+    pub vehicle: Option<crate::vehicle::Vehicle>,
+    /// Its sockets: named attachment frames other parts snap onto (see `level/socket.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sockets: Vec<Socket>,
 }
 
 impl Part {
@@ -209,7 +218,7 @@ impl Part {
             camera: shape.is_camera().then(Camera::default),
             sound: (shape == Shape::Sound).then(Speaker::default),
             zone: (shape == Shape::Zone).then(Zone::default),
-            sounds: vec![], sounds_like: None, strokes: vec![], parent: None, scatter: None,
+            sounds: vec![], sounds_like: None, strokes: vec![], parent: None, scatter: None, sockets: vec![], vehicle: None,
         }
     }
 
@@ -234,12 +243,12 @@ impl Part {
     }
 
     /// Whether two parts hold the same contents: what is inside the box (the shape or model, its colour, its
-    /// textures and how they lie, Visible, Collision, tags, Physics, strokes painted by hand). The box itself (name, position,
+    /// textures and how they lie, Visible, Collision, tags, Physics, strokes painted by hand, sockets). The box itself (name, position,
     /// turn, size) is each part's own, as an instance's placement is in SketchUp, and so are the strokes a pen curve or
     /// a bucket fill made on it (they come from where it stands).
     pub fn same_contents(&self, o: &Part) -> bool {
         self.shape == o.shape && self.model == o.model && self.color == o.color && self.surfaces == o.surfaces && self.visible == o.visible && self.collision == o.collision
-            && self.tags == o.tags && self.loose == o.loose && self.sounds_like == o.sounds_like && self.own_strokes().eq(o.own_strokes())
+            && self.tags == o.tags && self.loose == o.loose && self.sounds_like == o.sounds_like && self.own_strokes().eq(o.own_strokes()) && self.sockets == o.sockets
     }
     /// The strokes painted on it by hand (not made by a pen curve or a bucket fill).
     pub fn own_strokes(&self) -> impl Iterator<Item = &Stroke> { self.strokes.iter().filter(|s| s.curve.is_none() && s.bucket.is_none()) }
@@ -254,6 +263,7 @@ impl Part {
         self.tags = from.tags.clone();
         self.loose = from.loose.clone();
         self.sounds_like = from.sounds_like;
+        self.sockets = from.sockets.clone();
         // its own made strokes stay; the ones painted by hand are the other's
         let made: Vec<Stroke> = self.strokes.iter().filter(|s| s.curve.is_some() || s.bucket.is_some()).cloned().collect();
         self.strokes = from.own_strokes().cloned().chain(made).collect();

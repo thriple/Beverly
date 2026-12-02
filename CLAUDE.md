@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+A new session starts with `docs/handoff.md` (where things are and what is next).
+
 Beverly: a standalone, no-code-first 3D game editor for Bevy (Windows). The user is not a programmer; they
 build by direct manipulation in 3D. The design lives in `docs/design.html` (keep it current when plans change).
 
@@ -13,8 +15,15 @@ build by direct manipulation in 3D. The design lives in `docs/design.html` (keep
   and `tools/roadmap.py` is not run; main reruns it after each merge.
   A second exception (user, 2026-11-24): the vehicle editor is built on the branch `vehicles` (spec `docs/vehicles.md`),
   merged into main chunk by chunk after review, with the same rules: main's checks pass at every merge, only the
-  `vehicles` entry of `editor/features.json` is edited there, and main runs `tools/roadmap.py`.
-- **The editor's look (user, 2026-11-17):** the user's redesign in `docs/ui/` is the source of truth: `HANDOFF.md`
+  `vehicles` and `vehicle-drive` entries of `editor/features.json` are edited there, and main runs
+  `tools/roadmap.py`.
+- **The overhaul (user, 2026-12-02; `docs/overhaul.md`):** the editor is being rebuilt around the game being made:
+  a start screen, a full-bleed stage, a top bar with mode pills, floating tools, the Tab menu as a library. Its layout
+  is `docs/ui/overhaul-draft.html`; built on main with the new layout off and switched over in one release. Work from
+  the first game (a truck around a track, built first in today's editor, then the new layout) and build what it needs;
+  the rest of the roadmap is the parts bin.
+- **The editor's look (user, 2026-11-17):** the user's redesign in `docs/ui/` is the source of truth for colours, type,
+  icons and controls; the overhaul draft replaces its layout (frame, notches, dock): `HANDOFF.md`
   (frame, tab colours, type, panels, controls, icons, checklists for new tabs and controls), the boards in
   `docs/ui/design/boards` (live canvas linked in HANDOFF.md), `tokens/` and `icons/`. Every new window, panel, control
   or tab is built from its pieces; add new ones to it. (Replaces the earlier `docs/ui.svg` design.)
@@ -27,7 +36,8 @@ build by direct manipulation in 3D. The design lives in `docs/design.html` (keep
   dock panel moves (sliding pill, content sliding the way you went, springing width), its dynamic island pops open
   for each action and its inputs animate typed characters. Everything you see (shapes, colours, sizes, type) follows
   the redesign.
-- Caps Lock is the movement-mode switch only. Tab opens the parts pop-up. Mouse 5 / Page Up faster, Mouse 4 / Page Down slower.
+- Caps Lock is the movement-mode switch only. Tab opens the parts pop-up (the Tab menu after the overhaul's switch).
+  V, P and B are the select, pen and brush tools; `Shift+[` and `Shift+]` are the brush's edge hardness. Mouse 5 / Page Up faster, Mouse 4 / Page Down slower.
   `[` and `]` belong to brush size, as in Photoshop (user, 2026-11-17).
 - Basic shapes double as colliders (Visible off = invisible collider).
 - Projects are folders of plain text (RON) so they work with git.

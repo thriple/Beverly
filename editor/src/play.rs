@@ -95,7 +95,7 @@ pub struct Play {
     /// Where the moving and loose parts are drawn when not playing.
     homes: HashMap<u64, Transform>,
     /// Slippery parts (surface tag).
-    slippery: HashSet<u64>,
+    pub(crate) slippery: HashSet<u64>,
     /// Loose parts: their speed last step, and when each last made a Hit.
     pub(crate) loose: HashMap<u64, (Vec3, f32)>,
     clock: f32,
@@ -116,6 +116,10 @@ pub struct Play {
     pub nav: Option<crate::nav::Finder>,
     /// The game's controls for this run (the project's, see `input.rs`).
     pub controls: Controls,
+    /// The vehicle the player drives this run (a part with Vehicle and Player drives on), in place of the walker.
+    pub driving: Option<u64>,
+    /// Reset was pressed: the vehicle's body goes back to this place (`vehicle::drive::reset`).
+    pub reset_vehicle: Option<(Entity, Vec3, Quat)>,
 }
 
 #[derive(Component)]
@@ -126,13 +130,15 @@ pub struct PlayPlugin;
 impl Plugin for PlayPlugin {
     fn build(&self, app: &mut App) {
         let playing = |p: Res<Play>| p.on;
-        let walking = |p: Res<Play>| p.on && p.custom.is_none();
+        let walking = |p: Res<Play>| p.on && p.custom.is_none() && p.driving.is_none();
+        let driving = |p: Res<Play>| p.on && p.driving.is_some();
         app.init_resource::<Play>()
             .add_systems(PreUpdate, hand_controls.before(crate::input::read))
             .add_plugins((crate::input::InputMapPlugin, crate::physics::PhysicsPlugin, TnuaControllerPlugin::<Moves>::new(PhysicsSchedule), TnuaAvian3dPlugin::new(PhysicsSchedule)))
             .add_systems(Startup, feel)
             .add_systems(Update, (keys.run_if(playing), follow.run_if(walking)))
-            .add_systems(FixedUpdate, (fit.run_if(walking), sense.run_if(walking), knocks.run_if(playing), crate::script::run.run_if(playing), crate::script::gravity.run_if(playing), controls.run_if(walking)).chain());
+            .add_systems(FixedUpdate, (fit.run_if(walking), sense.run_if(walking), knocks.run_if(playing), crate::script::run.run_if(playing), crate::script::gravity.run_if(playing), controls.run_if(walking), (crate::vehicle::drive::reset, crate::vehicle::drive::drive).chain().run_if(driving)).chain())
+            .add_systems(Update, (crate::vehicle::show::chase.run_if(driving), crate::vehicle::show::wheels, crate::vehicle::show::lamps, crate::vehicle::show::beams, crate::vehicle::show::fittings, crate::vehicle::exhaust::smoke));
     }
 }
 
@@ -178,7 +184,9 @@ impl Play {
         self.run += 1;
         self.start = (feet, yaw);
         self.on = true;
-        if self.custom.is_some() { return; }
+        // a vehicle the player drives takes the walker's place
+        self.driving = level.parts.iter().find(|p| p.vehicle.as_ref().is_some_and(|v| v.driven) && crate::physics::vehicle_layout(p, geo).is_some()).map(|p| p.id);
+        if self.custom.is_some() || self.driving.is_some() { return; }
         self.size = Body::of(level.profile());
         let size = self.size;
         self.walker = Walker { pos: feet, facing: yaw, yaw, pitch: -0.25, ..default() };
@@ -223,6 +231,7 @@ impl Play {
         }
         self.script.reset();
         self.on = false;
+        self.driving = None;
     }
 }
 

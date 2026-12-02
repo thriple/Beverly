@@ -67,6 +67,8 @@ fn part_sections(ui: &mut Ui, ed: &mut Editor, p: &mut level::Part, model: bool,
         if sec == level::PART || (sec == level::MOVES && p.shape == Shape::PlayerStart) { continue; }
         // the player start, lights and cameras have no surface to tag
         if sec == level::TAGS { continue; }
+        // only a model can be a vehicle (its wheels come from the model's names)
+        if sec == crate::vehicle::VEHICLE && p.shape != Shape::Model { continue; }
         // a light or a camera: its settings in place of size and look (the cone for spots only)
         if sec == level::LOOK && p.shape.is_marker() { continue; }
         // a zone: its size, then its own settings and each layer in a group of its own
@@ -135,6 +137,46 @@ fn part_sections(ui: &mut Ui, ed: &mut Editor, p: &mut level::Part, model: bool,
             ui.selectable_value(&mut p.parent, None, "Nothing");
             for q in ed.level.parts.iter().filter(|q| q.id != p.id && !below.contains(&q.id)) { ui.selectable_value(&mut p.parent, Some(q.id), &q.name); }
         }).response.tip("The part it is attached to: when that one moves or turns, this one goes with it");
+    });
+    socket_group(ui, ed, p);
+}
+
+/// The part's sockets (`level/socket.rs`): each one's name, what fits it and what is on it; Add a socket waits for a
+/// click on the part. Their pins are in the view: drag one onto another part's pin to snap the part there.
+fn socket_group(ui: &mut Ui, ed: &mut Editor, p: &mut level::Part) {
+    column(ui, 250.0, "SOCKETS", |ui| {
+        let mut remove = None;
+        for i in 0..p.sockets.len() {
+            let on = ed.level.joined(p.id, &p.sockets[i].name).and_then(|(q, t)| Some(format!("On it: {} · {t}", ed.level.get(q)?.name)));
+            ui.push_id(("socket", i), |ui| {
+                let s = &mut p.sockets[i];
+                let w = ui.available_width();
+                theme::text_input(ui, &mut s.name, "Name", Some("pin"), w).tip("Its name: a wheel, a seat, a light, a crate's place…");
+                let mut none = false;
+                settings::row(ui, "", "Fits", "What snaps onto it: a socket of the same type (wheel, crate, seat…); empty, anything", !s.kind.is_empty(), &mut none, |ui| { let w = ui.available_width(); theme::text_input(ui, &mut s.kind, "anything", None, w) });
+                if none { s.kind.clear(); }
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(on.unwrap_or_else(|| "Free".into())).color(MUTED));
+                    if theme::quiet_button(ui, "Remove").tip("Take this socket away (what is on it stays where it is)").clicked() { remove = Some(i); }
+                });
+            });
+        }
+        if let Some(i) = remove { p.sockets.remove(i); }
+        // a vehicle's fittings (the prototype's Parts): each a socket of its type, placed where the part is clicked
+        if p.vehicle.is_some() && p.shape == Shape::Model {
+            ui.label(egui::RichText::new("Add to the vehicle").color(TEXT_2));
+            ui.horizontal_wrapped(|ui| {
+                for f in crate::vehicle::Fitting::ALL {
+                    let on = ed.socket_adding && ed.socket_preset == Some(f);
+                    if theme::quiet_button(ui, if on { "Click on it…" } else { f.label() }).tip("Then click on the vehicle where it goes: it faces out of the surface there (an interior light faces down). Drag its pin to slide it.").clicked() {
+                        ed.socket_adding = !on;
+                        ed.socket_preset = (!on).then_some(f);
+                    }
+                }
+            });
+        }
+        let label = if ed.socket_adding && ed.socket_preset.is_none() { "Click on the part…" } else { "+ Add a socket" };
+        if theme::quiet_button(ui, label).tip("Then click on the part where it goes: it faces out of the surface there").clicked() { ed.socket_adding = !ed.socket_adding; ed.socket_preset = None; }
     });
 }
 
@@ -339,6 +381,8 @@ pub(super) fn mode_panel(ui: &mut Ui, ed: &mut Editor) {
             column(ui, 0.0, "LEVEL · LIGHTING", |ui| { settings::section(ui, &mut *l, level::LIGHTING, &mut ctx); });
             // Interior: no sun
             if !l.interior { column(ui, 0.0, level::SUN, |ui| { settings::section(ui, &mut *l, level::SUN, &mut ctx); }); }
+            column(ui, 0.0, "LEVEL · GROUND", |ui| { settings::section(ui, &mut *l, level::WORLD_GROUND, &mut ctx); });
+            column(ui, 0.0, "LEVEL · SKY", |ui| { settings::section(ui, &mut *l, level::WORLD_SKY, &mut ctx); });
         }
         LevelMode::Physics => {
             // where enemies can walk: who for, Build, and how it stands

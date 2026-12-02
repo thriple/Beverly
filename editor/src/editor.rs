@@ -18,6 +18,8 @@ mod text;
 mod vector;
 mod camera;
 mod light;
+mod sockets;
+pub mod vehicles;
 mod texture;
 pub(crate) mod mcp;
 pub(crate) mod theme;
@@ -150,6 +152,16 @@ pub struct Editor {
     /// The selected light's handle being dragged, and the one under the pointer.
     pub light_drag: Option<light::Grip>,
     pub light_hot: Option<light::Grip>,
+    /// A socket's pin being dragged onto another part's (see `sockets.rs`), the pin under the pointer, and Add a
+    /// socket waiting for its click on the part.
+    pub socket_drag: Option<sockets::SocketDrag>,
+    pub socket_hot: Option<String>,
+    pub socket_adding: bool,
+    /// Add a socket was for a vehicle fitting (a placed light or exhaust): its type.
+    pub socket_preset: Option<crate::vehicle::Fitting>,
+    /// The selected vehicle's centre of mass is under the pointer, or being dragged (`vehicles.rs`).
+    pub com_hot: bool,
+    pub com_drag: bool,
     /// Looking through a camera part (L).
     pub looking: Option<camera::Looking>,
     pub camera_drag: bool,
@@ -284,6 +296,12 @@ impl Editor {
             hover_handle: None,
             light_drag: None,
             light_hot: None,
+            socket_drag: None,
+            socket_hot: None,
+            socket_adding: false,
+            socket_preset: None,
+            com_hot: false,
+            com_drag: false,
             looking: None,
             camera_drag: false,
             camera_hot: false,
@@ -408,7 +426,7 @@ pub fn run(title: &str, player: &'static str, extra: fn(&mut App)) {
     app.add_plugins((crate::bake::BakePlugin(ed.bakes.clone()), EguiPlugin::default(), vector::VectorPlugin, text::TextPlugin, play::PlayPlugin, crate::paint::PaintPlugin, crate::grass::GrassPlugin, crate::perf::PerfPlugin, crate::shader::ShaderPlugin, view::grid_plugin))
         .init_resource::<models::ModelLib>()
         .insert_resource(preview::Previews::new(ed.thumbs.asked.clone()))
-        .insert_resource(ClearColor(Color::srgb(0.045, 0.04, 0.055)))
+        .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(GlobalAmbientLight { color: Color::srgb(0.85, 0.88, 1.0), brightness: 500.0, ..default() })
         .init_resource::<caps::CapsLock>()
         .init_resource::<crate::sound::Sounds>()
@@ -438,7 +456,7 @@ pub fn run(title: &str, player: &'static str, extra: fn(&mut App)) {
                 edit::stage,
                 edit::nav_overlay.run_if(audio::in_level),
                 edit::draw,
-                view::grid,
+                (view::grid, crate::world::follow_ground),
                 view::apply_viewport,
                 edit::commit,
                 edit::close_requested,

@@ -277,6 +277,11 @@ where it sits.
   part's tags. Tags combine; sounds take the first that says anything. Footsteps, grip, stealth and fire all read
   this one answer.
 - **Snapping, in order:** a socket → a kit's grid → standing on a surface → the project grid → free (Ctrl).
+  Sockets (built 2026-12-02, `level/socket.rs`): part of the user's edit (step 0). A snap writes only the snapped
+  part's position, turn and parent, never a size or a collider; the follow step (1) then keeps the two sockets
+  together. Two sockets are joined while within touching (50 × precision), worked out and never stored. Tests:
+  `a_snapped_part_meets_the_socket_face_to_face_and_only_its_place_and_parent_change`,
+  `the_body_moving_keeps_them_joined_…`.
 - **Environment stack, lowest first:** project defaults → the level's World → time of day → weather (modules) →
   zones (in level order; a later one wins; each blends over its edge) → the camera's own post → momentary effects
   (events) → the quality tier's caps → accessibility (flash and shake reduction always last). There's one wind

@@ -1,0 +1,26 @@
+// The truck drives (vehicle-drive, ported from the prototype): F twice starts it (Off, Accessory, cranking, On),
+// W drives it forward (-X, about 31 m in 3 s), A steers it left (+Z). The follow camera trails it. S brakes (the
+// tail lights brighten: it has no brake lights), O opens its doors (the interior light comes on), S again backs it up (the reverse light). Its exhaust smokes.
+(
+    steps: [
+        (at: 0.5, shot: "start", expect: [Part("Truck", (8, 0, -4), 0.3)]),
+        (at: 0.6, press: ["F"]),
+        (at: 0.7, release: ["F"]),
+        (at: 0.8, press: ["F"]),
+        (at: 0.9, release: ["F"]),
+        (at: 1.8, press: ["W"]),
+        (at: 4.8, shot: "driving", expect: [Part("Truck", (-22.73, 0.07, -4), 0.3)]),
+        (at: 4.9, press: ["A"]),
+        (at: 6.5, release: ["W", "A"]),
+        (at: 7.5, shot: "turned", expect: [Part("Truck", (-73.25, 0.05, 20.46), 0.5)]),
+        (at: 7.6, press: ["S"]),
+        (at: 7.9, shot: "braking"),
+        (at: 9.5, release: ["S"]),
+        (at: 10.5, press: ["O"]),
+        (at: 10.6, release: ["O"]),
+        (at: 11.5, shot: "doors"),
+        (at: 12.0, press: ["S"]),
+        (at: 13.5, shot: "reversing"),
+        (at: 14.0, release: ["S"]),
+    ],
+)

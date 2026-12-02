@@ -37,6 +37,8 @@ pub fn kind(p: &Part) -> Option<RigidBody> {
     if p.collision != Collision::Solid || p.shape == Shape::PlayerStart || p.shape == Shape::Zone || p.shape.is_marker() { return None; }
     Some(match (p.mover.is_some(), p.loose.is_some()) {
         (true, _) => RigidBody::Kinematic,
+        // a vehicle is driven: a body that moves (`vehicle/drive.rs`)
+        _ if p.vehicle.is_some() && p.shape == Shape::Model => RigidBody::Dynamic,
         (false, true) => RigidBody::Dynamic,
         (false, false) => RigidBody::Static,
     })
@@ -45,6 +47,14 @@ pub fn kind(p: &Part) -> Option<RigidBody> {
 /// A part's collider in its own space (its size included; its place and turn are the body's).
 pub fn collider(p: &Part, geo: &Geometry, body: RigidBody) -> Option<Collider> {
     let size = Vec3::from(p.size);
+    // a vehicle: its body's box from its axles up (the wheels carry it on their springs, as the prototype's; arms and
+    // steps that hang lower would sit in the ground and throw it)
+    if let Some(l) = vehicle_layout(p, geo) {
+        let axle = l.wheels.iter().map(|w| w.centre.dot(l.up)).fold(f32::MIN, f32::max);
+        let lo = l.body.0 + l.up * (axle - l.body.0.dot(l.up)).max(0.0);
+        let (lo, hi) = (lo * size, l.body.1 * size);
+        return Some(Collider::compound(vec![((lo + hi) * 0.5, Quat::IDENTITY, Collider::cuboid(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z))]));
+    }
     if matches!(p.shape, Shape::Box | Shape::Plane) { return Some(Collider::cuboid(size.x, size.y, size.z)); }
     let tris = geo.tris(p)?;
     // shared corners, so the pieces join up
@@ -60,9 +70,18 @@ pub fn collider(p: &Part, geo: &Geometry, body: RigidBody) -> Option<Collider> {
     })
 }
 
-/// Make the level's bodies (and the ground at y = 0). Returns them, to be despawned when play stops.
+/// A vehicle part's layout, once its model has loaded.
+pub fn vehicle_layout(p: &Part, geo: &Geometry) -> Option<crate::vehicle::Layout> {
+    let v = p.vehicle.as_ref().filter(|_| p.shape == Shape::Model)?;
+    let pieces = geo.pieces.get(p.model.as_deref()?)?;
+    Some(crate::vehicle::Layout::find(pieces, v.turn_around)).filter(|l| !l.wheels.is_empty())
+}
+
+/// Make the level's bodies (and the endless ground at y = 0, if the level has it). Returns them, to be despawned when play stops.
 pub fn spawn(commands: &mut Commands, level: &Level, geo: &Geometry) -> Vec<Entity> {
-    let mut out = vec![commands.spawn((RigidBody::Static, Collider::half_space(Vec3::Y), Transform::default())).id()];
+    // the endless ground, unless the level has none
+    let mut out = vec![];
+    if level.lighting.ground == crate::level::GroundKind::Endless { out.push(commands.spawn((RigidBody::Static, Collider::half_space(Vec3::Y), Transform::default())).id()); }
     let mut bodies: HashMap<u64, Entity> = HashMap::new();
     // a still part attached to a moving one is part of the moving body (its collider moves with it), not a body
     let carried = |p: &Part| kind(p) == Some(RigidBody::Static) && level.carrier(p.id).is_some();
@@ -73,6 +92,12 @@ pub fn spawn(commands: &mut Commands, level: &Level, geo: &Geometry) -> Vec<Enti
         let mut e = commands.spawn((PartBody(p.id), body, c, tf));
         if body != RigidBody::Static { e.insert(TransformInterpolation); }
         if let (RigidBody::Dynamic, Some(l)) = (body, p.loose.as_ref()) { e.insert((Mass(l.mass.max(0.01)), Friction::new(l.friction.max(0.0)))); }
+        // a vehicle: the prototype's mass, inertia and centre of mass, and its driving state
+        if let (Some(v), Some(l)) = (p.vehicle.as_ref(), vehicle_layout(p, geo)) {
+            let mut d = crate::vehicle::drive::Driving::new(p.id, v.clone(), l, Vec3::from(p.size), (tf.translation, tf.rotation));
+            d.sockets = p.sockets.clone();
+            e.insert((Mass(d.eff.mass), AngularInertia::new(d.eff.inertia), CenterOfMass(d.eff.com), NoAutoMass, NoAutoAngularInertia, NoAutoCenterOfMass, AngularDamping(crate::vehicle::drive::SPIN_DAMPING), Friction::new(0.5), d));
+        }
         bodies.insert(p.id, e.id());
         out.push(e.id());
     }
