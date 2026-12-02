@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn a_part_describes_its_settings_in_sections_with_values() {
         let p = part();
-        assert_eq!(sections(&p), vec!["PART", "POSITION  ·  ROTATION", "SIZE  ·  LOOK", "TAGS", "LIGHT", "CAMERA", "PLAYS", "ZONE", "MOVES"]);
+        assert_eq!(sections(&p), vec!["PART", "POSITION  ·  ROTATION", "SIZE  ·  LOOK", "TAGS", "LIGHT", "CAMERA", "PLAYS", "ZONE", "MOVES", "VEHICLE"]);
         let d = describe(&p);
         let f = |name: &str| d.as_array().unwrap().iter().find(|x| x["field"] == name).unwrap().clone();
         assert_eq!(f("collision")["value"], "Solid");

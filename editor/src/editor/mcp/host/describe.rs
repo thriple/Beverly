@@ -147,5 +147,6 @@ pub(super) fn describe_vehicle(ed: &Editor, p: &Part, v: &crate::vehicle::Vehicl
         "axles": l.axles.iter().map(|ax| ax.iter().map(|i| l.wheels[*i].name.clone()).collect::<Vec<_>>()).collect::<Vec<_>>(),
         "lights": l.lamps.iter().map(|(k, v)| json!({"kind": format!("{k:?}"), "pieces": v.len()})).collect::<Vec<_>>(),
         "centre_of_mass": round(a.transform_point3(l.centre_of_mass(v))),
+        "body_box": [round(a.transform_point3(l.body.0)), round(a.transform_point3(l.body.1))],
     })
 }

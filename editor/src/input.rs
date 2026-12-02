@@ -21,7 +21,7 @@ pub struct Action {
 pub struct Controls(pub Vec<Action>);
 
 /// Beverly's actions and their default inputs: the walker's. (name, what it does, inputs)
-pub const DEFAULTS: [(&str, &str, &[&str]); 11] = [
+pub const DEFAULTS: [(&str, &str, &[&str]); 13] = [
     ("Forward", "Walk forward", &["W", "Up", "Pad LeftStick Up"]),
     ("Back", "Walk back", &["S", "Down", "Pad LeftStick Down"]),
     ("Left", "Step left", &["A", "Left", "Pad LeftStick Left"]),
@@ -29,6 +29,8 @@ pub const DEFAULTS: [(&str, &str, &[&str]); 11] = [
     ("Run", "Run while held", &["Shift", "Pad LeftThumb"]),
     ("Jump", "Jump", &["Space", "Pad South"]),
     ("Use", "Press buttons and use things", &["E", "Pad West"]),
+    ("Power", "A vehicle: tap to switch on (Off, Accessory, On), hold to switch off", &["F", "Pad North"]),
+    ("Reset", "A vehicle: back on its wheels where it started", &["R", "Pad Select"]),
     ("Look left", "Turn the view (the mouse always turns it too)", &["Pad RightStick Left"]),
     ("Look right", "Turn the view", &["Pad RightStick Right"]),
     ("Look up", "Tilt the view", &["Pad RightStick Up"]),

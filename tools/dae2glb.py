@@ -30,47 +30,69 @@ def accessor(arr, kind, target):
     gl.accessors.append(a)
     return len(gl.accessors) - 1
 
-def mesh(gnode):
-    prims = []
+# SketchUp's default colour for the back of a face: a face exported with both sides comes as two stacked
+# triangles, the back one in this colour
+BACK = (0.6431373, 0.6980392, 0.7333333)
+
+def is_back(m):
+    c = m.effect.diffuse if m is not None and isinstance(m.effect.diffuse, tuple) else None
+    return c is not None and all(abs(a - b) < 0.01 for a, b in zip(c[:3], BACK))
+
+def triangles(gnode):
+    """A geometry node's triangle sets: (material, positions, normals), in its own space."""
     binds = {mn.symbol: mn.target for mn in gnode.materials}
     for p in gnode.geometry.primitives:
         if isinstance(p, collada.polylist.Polylist) or isinstance(p, collada.polygons.Polygons): p = p.triangleset()
         if not isinstance(p, collada.triangleset.TriangleSet) or len(p) == 0: continue
         pos = p.vertex[p.vertex_index].reshape(-1, 3).astype(np.float32)
+        nrm = p.normal[p.normal_index].reshape(-1, 3).astype(np.float32) if p.normal is not None and p.normal_index is not None else None
+        yield binds.get(p.material), pos, nrm
+
+# every geometry node's triangles, with its place in the world, gathered first so stacked copies can be found
+pending = []   # (glTF node index to hang the mesh on, geometry node, [(material, pos, nrm, keep mask)])
+def keys(pos, world):
+    w = (np.c_[pos, np.ones(len(pos))] @ world.T)[:, :3].reshape(-1, 3, 3)
+    return [tuple(sorted(map(tuple, np.round(t, 4)))) for t in w]
+
+def mesh_from(gname, sets):
+    prims = []
+    for mat, pos, nrm, keep in sets:
+        keep3 = np.repeat(keep, 3)
+        pos, nrm = pos[keep3], (nrm[keep3] if nrm is not None else None)
+        if len(pos) == 0: continue
         attrs = G.Attributes(POSITION=accessor(pos, "VEC3", G.ARRAY_BUFFER))
         # each triangle's own facing, from its winding
         tri = pos.reshape(-1, 3, 3)
         face = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
         face /= np.maximum(np.linalg.norm(face, axis=1, keepdims=True), 1e-12)
         face = np.repeat(face, 3, axis=0).astype(np.float32)
-        if p.normal is not None and p.normal_index is not None:
-            nrm = p.normal[p.normal_index].reshape(-1, 3).astype(np.float32)
+        if nrm is not None:
             # SketchUp's reversed faces keep normals pointing the other way from their winding, so one side lights
             # white and the other black: turn every normal to the side its triangle faces (smoothing is kept)
-            flip = np.einsum('ij,ij->i', nrm, face) < 0
-            nrm[flip] *= -1
+            nrm = nrm.copy()
+            nrm[np.einsum('ij,ij->i', nrm, face) < 0] *= -1
         else:
             nrm = face
         attrs.NORMAL = accessor(nrm, "VEC3", G.ARRAY_BUFFER)
-        prims.append(G.Primitive(attributes=attrs, material=material(binds.get(p.material))))
+        prims.append(G.Primitive(attributes=attrs, material=material(mat)))
     if not prims: return None
-    gl.meshes.append(G.Mesh(name=gnode.geometry.name or gnode.geometry.id, primitives=prims))
+    gl.meshes.append(G.Mesh(name=gname, primitives=prims))
     return len(gl.meshes) - 1
 
-def node(n, name=None):
+def node(n, world, name=None):
     """A glTF node for a Collada node (its children and geometry under it); its index."""
     i = len(gl.nodes)
     gl.nodes.append(G.Node(name=name or n.name or n.id))
     m = np.asarray(n.matrix, dtype=float)
     if not np.allclose(m, np.eye(4)): gl.nodes[i].matrix = m.T.flatten().tolist()
+    w = world @ m
     kids = []
     for c in n.children:
-        if isinstance(c, collada.scene.Node): kids.append(node(c))
-        elif isinstance(c, collada.scene.NodeNode): kids.append(node(c.node, c.node.name or c.node.id))
+        if isinstance(c, collada.scene.Node): kids.append(node(c, w))
+        elif isinstance(c, collada.scene.NodeNode): kids.append(node(c.node, w, c.node.name or c.node.id))
         elif isinstance(c, collada.scene.GeometryNode):
-            k = mesh(c)
-            if k is not None:
-                gl.nodes.append(G.Node(name=c.geometry.name or c.geometry.id, mesh=k)); kids.append(len(gl.nodes) - 1)
+            gl.nodes.append(G.Node(name=c.geometry.name or c.geometry.id)); kids.append(len(gl.nodes) - 1)
+            pending.append((len(gl.nodes) - 1, c.geometry.name or c.geometry.id, [(mat, pos, nrm, keys(pos, w)) for mat, pos, nrm in triangles(c)]))
     if kids: gl.nodes[i].children = kids
     return i
 
@@ -84,8 +106,24 @@ if z_up: conv = conv @ np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 
 root.matrix = conv.T.flatten().tolist()
 for n in d.scene.nodes:
     if "camera" in (n.name or n.id or "").lower(): continue
-    root.children.append(node(n))
+    root.children.append(node(n, np.eye(4)))
+# stacked copies (both sides of one face): keep one, the front (not SketchUp's back colour) when there is a choice
+best = {}
+for gi, (_, _, sets) in enumerate(pending):
+    for si, (mat, _, _, ks) in enumerate(sets):
+        for ti, k in enumerate(ks):
+            have = best.get(k)
+            if have is None or (is_back(pending[have[0]][2][have[1]][0]) and not is_back(mat)): best[k] = (gi, si, ti)
+dropped = 0
+for gi, (index, gname, sets) in enumerate(pending):
+    kept = []
+    for si, (mat, pos, nrm, ks) in enumerate(sets):
+        keep = np.array([best[k] == (gi, si, ti) for ti, k in enumerate(ks)], dtype=bool)
+        dropped += int((~keep).sum())
+        kept.append((mat, pos, nrm, keep))
+    k = mesh_from(gname, kept)
+    if k is not None: gl.nodes[index].mesh = k
 gl.buffers = [G.Buffer(byteLength=len(blob))]
 gl.set_binary_blob(bytes(blob))
 gl.save_binary(out)
-print("nodes", len(gl.nodes), "meshes", len(gl.meshes), "materials", [m.name for m in gl.materials], "bytes", len(blob))
+print("nodes", len(gl.nodes), "meshes", len(gl.meshes), "materials", [m.name for m in gl.materials], "stacked copies dropped", dropped, "bytes", len(blob))

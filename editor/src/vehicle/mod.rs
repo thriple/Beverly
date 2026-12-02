@@ -8,69 +8,123 @@
 //! the model whenever it is needed and never stored; while playing the vehicle's body is physics' (C4: play never
 //! writes the level).
 use crate::models::PieceInfo;
-use crate::settings::Setting;
+use crate::settings::{Label, Setting};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 pub mod drive;
+pub mod show;
 
-/// The Vehicle setting's sections.
+/// The Vehicle setting's sections, as the prototype's dock tabs (Controls, Speed, Handling, Body, Suspension, Feel,
+/// Camera).
 pub const VEHICLE: &str = "VEHICLE";
 pub const SPEED: &str = "VEHICLE SPEED";
 pub const HANDLING: &str = "VEHICLE HANDLING";
+pub const BODY: &str = "VEHICLE BODY";
 pub const SUSPENSION: &str = "VEHICLE SUSPENSION";
-pub const WEIGHT: &str = "VEHICLE WEIGHT";
+pub const FEEL: &str = "VEHICLE FEEL";
+pub const CAMERA: &str = "VEHICLE CAMERA";
 
-/// What moves it.
+/// What moves it (the prototype's `power.kind`).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default, Reflect)]
 pub enum Power {
-    /// Cranks when switched on, rumbles, pulls hardest in the middle of its speed.
+    /// Cranks for its start time, rumbles, puffs.
     #[default]
     Engine,
-    /// On at once, full pull until near its top speed, no exhaust.
+    /// On at once, full pull until near its top speed, a faint shiver.
     Electric,
 }
 
-/// A model part as a vehicle: how it drives. Every number is a word slider first; the numbers are under More.
+/// How the throttle works (the prototype's `controls.scheme`).
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default, Reflect)]
+pub enum Scheme {
+    /// Forward held: throttle.
+    #[default]
+    Hold,
+    /// Always throttle, Back brakes.
+    #[reflect(@Label("Auto-forward"))]
+    AutoForward,
+    /// Forward and Back move a lever that stays put.
+    Lever,
+}
+
+/// Which way an axle's wheels turn with the steering.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default, Reflect)]
+pub enum Steers {
+    #[default]
+    No,
+    Yes,
+    /// Against the front ones, for tight turns.
+    Opposite,
+}
+
+/// A model part as a vehicle: how it drives, with the prototype's settings, words, ranges and defaults
+/// (`docs/vehicles-prototype/panel.js`, user 2026-12-02: "the setting and feel work well for me").
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Reflect)]
 #[reflect(Default)]
 #[serde(default)]
 pub struct Vehicle {
-    #[reflect(@Setting::toggle("Player drives").section(VEHICLE).help("In play the player drives it, with the game's move keys, instead of walking"))]
+    #[reflect(@Setting::toggle("Player drives").section(VEHICLE).help("In play the player drives it instead of walking: Forward throttle, Back brake and reverse, Left and Right steer, Jump handbrake, Power (F) on and off, Reset (R)"))]
     pub driven: bool,
     #[reflect(@Setting::toggle("Turn around").section(VEHICLE).help("Its front is the other end (the model was made facing backwards)"))]
     pub turn_around: bool,
-    #[reflect(@Setting::choice("Power").section(VEHICLE).help("Engine: cranks and rumbles · Electric: on at once, full pull until near its top speed"))]
-    pub power: Power,
-    #[reflect(@Setting::feel("Top speed", &["Slow", "Brisk", "Fast", "Blistering"], 20.0, 220.0, "km/h").section(SPEED).help("How fast it goes flat out"))]
+    #[reflect(@Setting::choice("Throttle").section(VEHICLE).help("Hold: Forward held · Auto-forward: always, Back brakes · Lever: Forward and Back move a lever that stays put"))]
+    pub scheme: Scheme,
+    #[reflect(@Setting::feel("Top speed", &["Slow", "Brisk", "Fast", "Blistering"], 28.8, 216.0, "km/h").section(SPEED).help("The most it can do on flat ground."))]
     pub top_speed: f32,
-    #[reflect(@Setting::feel("Pickup", &["Gentle", "Punchy", "Instant"], 1.0, 15.0, "m/s²").section(SPEED).help("How quickly it gets up to speed"))]
+    #[reflect(@Setting::feel("Pickup", &["Gentle", "Punchy", "Instant"], 0.0, 1.0, "").section(SPEED).help("How hard it pulls away."))]
     pub pickup: f32,
-    #[reflect(@Setting::feel("Grip", &["Icy", "Loose", "Firm", "Glued"], 0.2, 2.5, "").section(HANDLING).help("How hard its tyres hold the road before they slide"))]
+    #[reflect(@Setting::feel("Grip", &["Icy", "Loose", "Firm", "Glued"], 0.2, 2.2, "").section(HANDLING).help("How much the tyres hold before they slide."))]
     pub grip: f32,
-    #[reflect(@Setting::feel("Steering", &["Gentle", "Sharp"], 10.0, 45.0, "°").section(HANDLING).help("How far its front wheels turn (less at speed)"))]
+    #[reflect(@Setting::feel("Steering", &["Lazy", "Normal", "Sharp"], 10.0, 50.0, "°").section(HANDLING).help("The most the wheels turn, at a standstill. Less at speed."))]
     pub steering: f32,
-    #[reflect(@Setting::feel("Stiffness", &["Soft", "Firm", "Stiff"], 0.5, 4.0, "×").section(SUSPENSION).help("How stiff its springs are"))]
-    pub stiffness: f32,
-    #[reflect(@Setting::feel("Damping", &["Bouncy", "Settled", "Firm"], 0.1, 1.0, "").section(SUSPENSION).help("How quickly it stops bouncing"))]
-    pub damping: f32,
-    #[reflect(@Setting::feel("Travel", &["Short", "Long"], 0.05, 0.6, "m").section(SUSPENSION).help("How far its wheels move up and down"))]
-    pub travel: f32,
-    #[reflect(@Setting::feel("Weight", &["Light", "Medium", "Heavy"], 300.0, 6000.0, "kg").log().section(WEIGHT).help("How heavy it is"))]
+    #[reflect(@Setting::choice("Front steers").section(HANDLING).help("Opposite turns these wheels against the front ones, for tight turns."))]
+    pub front_steers: Steers,
+    #[reflect(@Setting::choice("Back steers").section(HANDLING).help("Opposite turns these wheels against the front ones, for tight turns."))]
+    pub back_steers: Steers,
+    #[reflect(@Setting::toggle("Front brakes").section(HANDLING).help("Whether the brake pedal works on these wheels. The braking force is shared among the axles that brake."))]
+    pub front_brakes: bool,
+    #[reflect(@Setting::toggle("Back brakes").section(HANDLING).help("Whether the brake pedal works on these wheels. The braking force is shared among the axles that brake."))]
+    pub back_brakes: bool,
+    #[reflect(@Setting::feel("Weight", &["Light", "Medium", "Heavy"], 300.0, 4000.0, "kg").section(BODY).help("Heavier is slower to start, stop and turn."))]
     pub weight: f32,
-    /// Where its weight sits, from where it starts (a fifth of its height below its middle): up, toward the front,
-    /// to the right (metres, in its own directions).
-    #[reflect(@Setting::number("Weight height", "m", 0.05, -3.0, 3.0).section(WEIGHT).help("Higher rolls more in turns"))]
-    pub weight_up: f32,
-    #[reflect(@Setting::number("Weight front to back", "m", 0.05, -5.0, 5.0).section(WEIGHT).help("Toward the front (more) or the back (less)"))]
-    pub weight_front: f32,
-    #[reflect(@Setting::number("Weight side to side", "m", 0.05, -3.0, 3.0).section(WEIGHT).help("Toward the right (more) or the left (less)"))]
-    pub weight_right: f32,
+    /// Where the weight sits, from where it starts for a model (a fifth of the body's height below its middle).
+    #[reflect(@Setting::feel("Weight height", &["Low", "Middle", "High"], -1.5, 1.5, "m").section(BODY).help("Where the weight sits, up or down. Lower is steadier in turns; high tips over."))]
+    pub weight_height: f32,
+    #[reflect(@Setting::feel("Weight front to back", &["Front", "Middle", "Back"], -3.0, 3.0, "m").section(BODY).help("Weight toward the front grips the steering wheels; toward the back helps the driven wheels."))]
+    pub weight_back: f32,
+    #[reflect(@Setting::feel("Weight side to side", &["Left", "Middle", "Right"], -1.5, 1.5, "m").section(BODY).help("Off to one side makes it lean and pull that way."))]
+    pub weight_side: f32,
+    /// How much higher (or lower) the body rides than the model has it.
+    #[reflect(@Setting::feel("Ride height", &["Low", "Normal", "Tall"], -0.3, 0.5, "m").section(SUSPENSION).help("From the bottom of the body to the ground, at rest: higher or lower than the model has it."))]
+    pub ride_height: f32,
+    #[reflect(@Setting::feel("Stiffness", &["Soft", "Medium", "Firm"], 0.0, 1.0, "").section(SUSPENSION).help("Soft springs soak up bumps and lean more."))]
+    pub stiffness: f32,
+    #[reflect(@Setting::feel("Damping", &["Bouncy", "Settled", "Stiff"], 0.0, 1.0, "").section(SUSPENSION).help("How quickly bouncing dies away."))]
+    pub damping: f32,
+    #[reflect(@Setting::choice("Power").section(FEEL).help("Engine: cranks, rumbles · Electric: on at once, full pull until near its top speed"))]
+    pub power: Power,
+    #[reflect(@Setting::feel("Start time", &["Instant", "Quick", "Slow"], 0.0, 2.0, "s").section(FEEL).help("How long it cranks before the engine runs."))]
+    pub start_time: f32,
+    #[reflect(@Setting::feel("Rumble", &["Off", "Light", "Strong"], 0.0, 1.0, "").section(CAMERA).help("How much the camera shakes with the engine and throttle."))]
+    pub rumble: f32,
+    #[reflect(@Setting::feel("Lag", &["Tight", "Smooth", "Floaty"], 0.0, 1.0, "").section(CAMERA).help("How far the camera trails behind when the car moves."))]
+    pub lag: f32,
+    #[reflect(@Setting::feel("Look into turns", &["Off", "Some", "Lots"], 0.0, 1.0, "").section(CAMERA).help("How far ahead of the car the camera aims."))]
+    pub look_ahead: f32,
+    #[reflect(@Setting::feel("Wider at speed", &["Off", "Some", "Lots"], 0.0, 1.0, "").section(CAMERA).help("How much the camera pulls back and widens as you go faster."))]
+    pub wider_at_speed: f32,
 }
 
 impl Default for Vehicle {
+    /// The prototype's defaults (`vehicle.js`).
     fn default() -> Self {
-        Vehicle { driven: true, turn_around: false, power: Power::Engine, top_speed: 90.0, pickup: 6.0, grip: 1.2, steering: 32.0, stiffness: 1.5, damping: 0.45, travel: 0.25, weight: 1200.0, weight_up: 0.0, weight_front: 0.0, weight_right: 0.0 }
+        Vehicle {
+            driven: true, turn_around: false, scheme: Scheme::Hold, top_speed: 34.0 * 3.6, pickup: 0.55, grip: 1.15, steering: 34.0,
+            front_steers: Steers::Yes, back_steers: Steers::No, front_brakes: true, back_brakes: true, weight: 1200.0, weight_height: 0.0,
+            weight_back: 0.0, weight_side: 0.0, ride_height: 0.0, stiffness: 0.5, damping: 0.5, power: Power::Engine, start_time: 0.6,
+            rumble: 0.5, lag: 0.4, look_ahead: 0.5, wider_at_speed: 0.5,
+        }
     }
 }
 
@@ -182,11 +236,11 @@ impl Layout {
     pub fn right(&self) -> Vec3 { self.forward.cross(self.up) }
 
     /// Where its weight sits in the model's space: a fifth of its height below the body's middle (the middle felt
-    /// top-heavy in the prototype), moved by the Weight settings.
+    /// top-heavy in the prototype), moved by the Weight settings (metres, as the model is made).
     pub fn centre_of_mass(&self, v: &Vehicle) -> Vec3 {
         let (lo, hi) = self.body;
         let mid = (lo + hi) * 0.5 - self.up * (hi - lo).dot(self.up).abs() * 0.2;
-        mid + self.up * v.weight_up + self.forward * v.weight_front + self.right() * v.weight_right
+        mid + self.up * v.weight_height - self.forward * v.weight_back + self.right() * v.weight_side
     }
 }
 

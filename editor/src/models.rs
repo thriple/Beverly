@@ -79,6 +79,11 @@ pub struct ModelRoot { pub path: String, pub tint: [f32; 3] }
 #[derive(Component)]
 pub struct ModelFilled;
 
+/// One of a model's meshes under its root: which piece it is, and where the model has it (a vehicle's wheels turn
+/// from there).
+#[derive(Component, Clone, Copy)]
+pub struct ModelPiece { pub index: usize, pub base: Transform }
+
 /// The Colour a model part is placed with, which leaves the model as it is (parts made before Colour worked on
 /// models were grey).
 pub const UNTINTED: [f32; 3] = [0.62, 0.64, 0.70];
@@ -160,9 +165,9 @@ pub fn fill_models(mut commands: Commands, mut lib: ResMut<ModelLib>, mut assets
             continue;
         }
         let tint = if m.tint == UNTINTED { [1.0; 3] } else { m.tint };
-        for p in pieces.iter() {
+        for (index, p) in pieces.iter().enumerate() {
             let material = if tint == [1.0; 3] { p.material.clone() } else { lib.tinted(&mut assets, &p.material, tint) };
-            commands.spawn((Mesh3d(p.mesh.clone()), MeshMaterial3d(material), p.transform, ChildOf(root)));
+            commands.spawn((Mesh3d(p.mesh.clone()), MeshMaterial3d(material), p.transform, ModelPiece { index, base: p.transform }, ChildOf(root)));
         }
     }
 }
