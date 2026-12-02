@@ -104,6 +104,8 @@ pub struct Driving {
     pub start: (Vec3, Quat),
     /// The part's size (a model's scale).
     size: Vec3,
+    /// The vehicle's sockets (its fittings: placed lights and exhausts).
+    pub sockets: Vec<crate::level::Socket>,
     /// The doors are open (the Doors action toggles them).
     pub doors: bool,
     /// Each hinge's angle and how fast it is turning (`layout.hinges`' order).
@@ -116,7 +118,7 @@ impl Driving {
         let eff = effective(&vehicle, &layout, size);
         let wheels = eff.wheels.iter().map(|w| WheelState { out: w.reach, roll: 0.0, contact: false }).collect();
         let hinges = layout.hinges.len();
-        Driving { part, vehicle, layout, eff, steer: 0.0, wheels, power: PowerState::Off, power_held: 0.0, starting: 0.0, lever: 0.0, drive: 0.0, braking: false, reversing: false, handbrake: false, air: false, speed: 0.0, start, size, doors: false, hinge_angles: vec![(0.0, 0.0); hinges], last_speed: 0.0 }
+        Driving { part, vehicle, layout, eff, steer: 0.0, wheels, power: PowerState::Off, power_held: 0.0, starting: 0.0, lever: 0.0, drive: 0.0, braking: false, reversing: false, handbrake: false, air: false, speed: 0.0, start, size, sockets: vec![], doors: false, hinge_angles: vec![(0.0, 0.0); hinges], last_speed: 0.0 }
     }
     fn electric(&self) -> bool { self.vehicle.power == Power::Electric }
 

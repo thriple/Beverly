@@ -94,7 +94,8 @@ pub fn spawn(commands: &mut Commands, level: &Level, geo: &Geometry) -> Vec<Enti
         if let (RigidBody::Dynamic, Some(l)) = (body, p.loose.as_ref()) { e.insert((Mass(l.mass.max(0.01)), Friction::new(l.friction.max(0.0)))); }
         // a vehicle: the prototype's mass, inertia and centre of mass, and its driving state
         if let (Some(v), Some(l)) = (p.vehicle.as_ref(), vehicle_layout(p, geo)) {
-            let d = crate::vehicle::drive::Driving::new(p.id, v.clone(), l, Vec3::from(p.size), (tf.translation, tf.rotation));
+            let mut d = crate::vehicle::drive::Driving::new(p.id, v.clone(), l, Vec3::from(p.size), (tf.translation, tf.rotation));
+            d.sockets = p.sockets.clone();
             e.insert((Mass(d.eff.mass), AngularInertia::new(d.eff.inertia), CenterOfMass(d.eff.com), NoAutoMass, NoAutoAngularInertia, NoAutoCenterOfMass, AngularDamping(crate::vehicle::drive::SPIN_DAMPING), Friction::new(0.5), d));
         }
         bodies.insert(p.id, e.id());

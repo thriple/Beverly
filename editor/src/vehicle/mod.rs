@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod drive;
 pub mod show;
+pub mod exhaust;
 
 /// The Vehicle setting's sections, as the prototype's dock tabs (Controls, Speed, Handling, Body, Suspension, Feel,
 /// Camera).
@@ -106,6 +107,8 @@ pub struct Vehicle {
     pub power: Power,
     #[reflect(@Setting::feel("Start time", &["Instant", "Quick", "Slow"], 0.0, 2.0, "s").section(FEEL).help("How long it cranks before the engine runs."))]
     pub start_time: f32,
+    #[reflect(@Setting::feel("Exhaust", &["None", "Light", "Smoky"], 0.0, 1.0, "").section(FEEL).help("How much smoke comes out of the exhaust (an engine only)."))]
+    pub exhaust: f32,
     #[reflect(@Setting::feel("Rumble", &["Off", "Light", "Strong"], 0.0, 1.0, "").section(CAMERA).help("How much the camera shakes with the engine and throttle."))]
     pub rumble: f32,
     #[reflect(@Setting::feel("Lag", &["Tight", "Smooth", "Floaty"], 0.0, 1.0, "").section(CAMERA).help("How far the camera trails behind when the car moves."))]
@@ -122,7 +125,7 @@ impl Default for Vehicle {
         Vehicle {
             driven: true, turn_around: false, scheme: Scheme::Hold, top_speed: 34.0 * 3.6, pickup: 0.55, grip: 1.15, steering: 34.0,
             front_steers: Steers::Yes, back_steers: Steers::No, front_brakes: true, back_brakes: true, weight: 1200.0, weight_height: 0.0,
-            weight_back: 0.0, weight_side: 0.0, ride_height: 0.0, stiffness: 0.5, damping: 0.5, power: Power::Engine, start_time: 0.6,
+            weight_back: 0.0, weight_side: 0.0, ride_height: 0.0, stiffness: 0.5, damping: 0.5, power: Power::Engine, start_time: 0.6, exhaust: 0.5,
             rumble: 0.5, lag: 0.4, look_ahead: 0.5, wider_at_speed: 0.5,
         }
     }
@@ -165,6 +168,22 @@ pub struct Layout {
     pub hinges: Vec<Hinge>,
     /// Where the headlights' beams come from (the outermost headlight on each side), in the model's space.
     pub beams: Vec<Vec3>,
+    /// Exhaust pipes found by name: where each one's middle is and which way it puffs (backward), in the model's space.
+    pub exhausts: Vec<(Vec3, Vec3)>,
+}
+
+/// A part placed on a vehicle (the prototype's Parts: `EXTRAS`): a socket of one of these types on the vehicle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fitting { Headlight, BrakeLight, ReverseLight, TurnSignal, InteriorLight, Exhaust }
+
+impl Fitting {
+    pub const ALL: [Fitting; 6] = [Fitting::Headlight, Fitting::BrakeLight, Fitting::ReverseLight, Fitting::TurnSignal, Fitting::InteriorLight, Fitting::Exhaust];
+    /// Its name, as a socket's type.
+    pub fn label(self) -> &'static str {
+        match self { Fitting::Headlight => "Headlight", Fitting::BrakeLight => "Brake light", Fitting::ReverseLight => "Reverse light", Fitting::TurnSignal => "Turn signal", Fitting::InteriorLight => "Interior light", Fitting::Exhaust => "Exhaust" }
+    }
+    /// The fitting a socket's type names, if any (in any case, with or without spaces).
+    pub fn of(kind: &str) -> Option<Fitting> { let k = plain(kind); Fitting::ALL.into_iter().find(|f| plain(f.label()) == k) }
 }
 
 /// What a hinged part does, from its name (the prototype's `fitHinge`).
@@ -366,7 +385,18 @@ impl Layout {
             beams.push(*l);
             if l.distance(*r) > 0.1 { beams.push(*r); }
         }
-        Layout { forward, up: Vec3::Y, wheels, axles, body, lamps, hinges, beams }
+        // exhaust pipes by name: the middle of each outermost node whose words say exhaust, puffing backward
+        let mut exhausts: Vec<(Vec3, Vec3)> = vec![];
+        let mut seen: Vec<String> = vec![];
+        for p in pieces.iter().filter(|p| p.bounds.0.x <= p.bounds.1.x) {
+            let Some(k) = p.path.iter().position(|n| words(n).iter().any(|w| w == "exhaust" || w == "exhausts")) else { continue };
+            let key = node_key(p, k);
+            if seen.contains(&key) { continue; }
+            seen.push(key.clone());
+            let b = pieces.iter().filter(|q| q.path.len() > k && node_key(q, k) == key).fold((Vec3::MAX, Vec3::MIN), |(l, h), q| (l.min(q.bounds.0), h.max(q.bounds.1)));
+            exhausts.push(((b.0 + b.1) * 0.5, -forward));
+        }
+        Layout { forward, up: Vec3::Y, wheels, axles, body, lamps, hinges, beams, exhausts }
     }
 
     /// Its right, in the model's space.

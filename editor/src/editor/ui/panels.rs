@@ -162,8 +162,21 @@ fn socket_group(ui: &mut Ui, ed: &mut Editor, p: &mut level::Part) {
             });
         }
         if let Some(i) = remove { p.sockets.remove(i); }
-        let label = if ed.socket_adding { "Click on the part…" } else { "+ Add a socket" };
-        if theme::quiet_button(ui, label).tip("Then click on the part where it goes: it faces out of the surface there").clicked() { ed.socket_adding = !ed.socket_adding; }
+        // a vehicle's fittings (the prototype's Parts): each a socket of its type, placed where the part is clicked
+        if p.vehicle.is_some() && p.shape == Shape::Model {
+            ui.label(egui::RichText::new("Add to the vehicle").color(TEXT_2));
+            ui.horizontal_wrapped(|ui| {
+                for f in crate::vehicle::Fitting::ALL {
+                    let on = ed.socket_adding && ed.socket_preset == Some(f);
+                    if theme::quiet_button(ui, if on { "Click on it…" } else { f.label() }).tip("Then click on the vehicle where it goes: it faces out of the surface there (an interior light faces down). Drag its pin to slide it.").clicked() {
+                        ed.socket_adding = !on;
+                        ed.socket_preset = (!on).then_some(f);
+                    }
+                }
+            });
+        }
+        let label = if ed.socket_adding && ed.socket_preset.is_none() { "Click on the part…" } else { "+ Add a socket" };
+        if theme::quiet_button(ui, label).tip("Then click on the part where it goes: it faces out of the surface there").clicked() { ed.socket_adding = !ed.socket_adding; ed.socket_preset = None; }
     });
 }
 

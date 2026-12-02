@@ -157,6 +157,11 @@ pub struct Editor {
     pub socket_drag: Option<sockets::SocketDrag>,
     pub socket_hot: Option<String>,
     pub socket_adding: bool,
+    /// Add a socket was for a vehicle fitting (a placed light or exhaust): its type.
+    pub socket_preset: Option<crate::vehicle::Fitting>,
+    /// The selected vehicle's centre of mass is under the pointer, or being dragged (`vehicles.rs`).
+    pub com_hot: bool,
+    pub com_drag: bool,
     /// Looking through a camera part (L).
     pub looking: Option<camera::Looking>,
     pub camera_drag: bool,
@@ -294,6 +299,9 @@ impl Editor {
             socket_drag: None,
             socket_hot: None,
             socket_adding: false,
+            socket_preset: None,
+            com_hot: false,
+            com_drag: false,
             looking: None,
             camera_drag: false,
             camera_hot: false,

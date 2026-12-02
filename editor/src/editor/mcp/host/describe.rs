@@ -148,6 +148,8 @@ pub(super) fn describe_vehicle(ed: &Editor, p: &Part, v: &crate::vehicle::Vehicl
         "lights": l.lamps.iter().map(|(k, v)| json!({"kind": format!("{k:?}"), "pieces": v.len()})).collect::<Vec<_>>(),
         "centre_of_mass": round(a.transform_point3(l.centre_of_mass(v))),
         "body_box": [round(a.transform_point3(l.body.0)), round(a.transform_point3(l.body.1))],
+        "fittings": p.sockets.iter().filter_map(|s| crate::vehicle::Fitting::of(&s.kind).map(|f| json!({"socket": s.name, "is": f.label()}))).collect::<Vec<_>>(),
+        "exhaust_pipes_by_name": l.exhausts.len(),
         "hinges": l.hinges.iter().map(|h| json!({"part": h.name, "does": format!("{:?}", h.kind), "pivot": round(a.transform_point3(h.pivot)), "axis": round(turn * h.axis)})).collect::<Vec<_>>(),
     })
 }
