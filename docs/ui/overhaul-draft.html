@@ -92,7 +92,9 @@ kbd{font:500 12px var(--mono);background:var(--field);border:1px solid rgba(255,
 .drawer .list button:hover{background:var(--sel)}
 .drawer .list button[aria-pressed=true]{background:var(--mode);color:var(--ink);font-weight:700}
 .sec{margin:4px 0 0;padding-top:12px;border-top:1px solid rgba(255,255,255,.1);font:700 14px var(--sans);display:flex;justify-content:space-between;gap:8px}
-.sec span{color:var(--t3);font-weight:400;font-size:12px;text-align:right}
+.sec{align-items:center}
+.sec .scale{margin:0;font-weight:400}
+.secnote{display:block;color:var(--t3);font-size:12px;margin-top:2px}
 /* the selected thing: its label, sockets and noodles; settings beside it */
 .tag{position:absolute;transform:translate(-50%,calc(-100% - 10px));padding:5px 10px;border:0;border-radius:9px;font-size:13px;white-space:nowrap;pointer-events:none;animation:pop .2s cubic-bezier(.3,1.5,.5,1)}
 .tag::after{content:"";position:absolute;left:50%;bottom:-5px;width:10px;height:10px;background:inherit;transform:translateX(-50%) rotate(45deg);border-radius:2px}
@@ -443,9 +445,11 @@ function place() {
   pop.style.top = Math.min(innerHeight - pop.offsetHeight - 14, Math.max(70, p.y + 10)) + "px";
 }
 // A word slider (Lanes: One, Two, Four) or a number slider in steps of 1 with a box to type the number.
-const sliders = (id, hide = []) => setsFor(id).map(([l, w, , n], k) => hide.includes(l) ? "" : w ?
+const scaleCtl = (id, k, tip = "") => { const q = spec(id, k);
+  return `<div class="scale" title="${tip || "Scale: Macro (mm) to X-large (km)"}"><span>${q.name}</span><input type="range" min="0" max="4" step="1" list="scaleticks" value="${scaleOf(id, k)}" data-sk="${k}" data-id="${id}" aria-label="${setsFor(id)[k][0]} scale"></div>`; };
+const sliders = (id, hide = [], scaleInRow = true) => setsFor(id).map(([l, w, , n], k) => hide.includes(l) ? "" : w ?
   `<div class="ws"><label>${l}<b>${w[setting(id, k)]}</b></label><input type="range" min="0" max="${w.length - 1}" value="${setting(id, k)}" data-k="${k}" data-id="${id}" aria-label="${l}"></div>` :
-  ((q) => `<div class="ws">${q.scaled ? `<div class="scale"><span>${q.name}</span><input type="range" min="0" max="4" step="1" list="scaleticks" value="${scaleOf(id, k)}" data-sk="${k}" data-id="${id}" aria-label="${l} scale"></div>` : ""}` +
+  ((q) => `<div class="ws">${q.scaled && scaleInRow ? scaleCtl(id, k) : ""}` +
   `<label>${l}<span class="num"><input type="number" min="${q.min}" max="${q.max}" step="${q.step}" value="${setting(id, k)}" data-k="${k}" data-id="${id}" aria-label="${l}"><span class="unit">${q.unit}</span></span></label>` +
   `<input type="range" min="${q.min}" max="${q.max}" step="${q.step}" value="${setting(id, k)}" data-k="${k}" data-id="${id}" aria-label="${l}"></div>`)(spec(id, k))).join("");
 function pick(id) { S.picked = id; if (id?.startsWith("stroke")) { S.cur = +id.slice(6); if (S.tool !== "select") setTool(S.tool); } build(); }
@@ -456,8 +460,9 @@ function slid(e) {
   if (sk != null) {                                            // a new scale: keep the size, in the new scale's units
     const m = setting(id, sk) * spec(id, sk).f; (S.set[id] ||= {})["s" + sk] = +e.target.value;
     const q = spec(id, sk), v = Math.max(q.min, Math.min(q.max, Math.round(m / q.f / q.step) * q.step)); S.set[id][sk] = v;
-    row.querySelector(".scale span").textContent = q.name; row.querySelector(".unit").textContent = q.unit;
-    row.querySelectorAll("input[data-k]").forEach((x) => Object.assign(x, { min: q.min, max: q.max, step: q.step, value: v }));
+    const box = e.target.closest("#popover, #proc"), inputs = box.querySelectorAll(`input[data-id="${id}"][data-k="${sk}"]`);
+    e.target.parentNode.querySelector("span").textContent = q.name; inputs[0].closest(".ws").querySelector(".unit").textContent = q.unit;
+    inputs.forEach((x) => Object.assign(x, { min: q.min, max: q.max, step: q.step, value: v }));
     return build();
   }
   const [, w, , n] = setsFor(id)[k];
@@ -526,10 +531,11 @@ const optVal = (t, l, ws) => (S.opt[t] ||= {})[l] ?? ws[0];
 // one selected) at once, and the next one starts from them.
 function showProc() {
   const t = S.tool, [l, ws] = OPT[t](S.mode)[0], kind = optVal(t, l, ws), box = $("proc"); if (!box) return;
-  const group = (title, note, id, hide) => `<h4 class="sec">${title}<span>${note}</span></h4><div style="display:grid;gap:10px;margin-top:10px">${sliders(id, hide)}</div>`;
+  const group = (title, note, id, hide, tip = "") => { const k = setsFor(id).findIndex((x) => x[3]?.scaled);
+    return `<h4 class="sec" title="${tip}">${title}${k >= 0 ? scaleCtl(id, k, tip) : ""}</h4>${note ? `<small class="secnote">${note}</small>` : ""}<div style="display:grid;gap:10px;margin-top:10px">${sliders(id, hide, false)}</div>`; };
   const cur = t === "pen" && S.cur != null && S.strokes[S.cur]?.kind === kind ? "stroke" + S.cur : null, id = cur || "def:" + kind;
   const sculpts = ["Raise", "Lower", "Smooth"].includes(kind);
-  box.innerHTML = (t === "brush" ? group("Brush", "<kbd>[</kbd><kbd>]</kbd> size, with Shift hardness", "brush", sculpts ? ["Opacity"] : []) : "") +
+  box.innerHTML = (t === "brush" ? group("Brush", "", "brush", sculpts ? ["Opacity"] : [], "[ and ] change the size; Shift+[ and Shift+] change the edge hardness") : "") +
     (SETS[kind] ? group(`${kind} settings`, cur ? `${T.find((x) => x.id === cur)?.name ?? ""} · changes it now` : "for the next one", id) : "") +
     `<small style="color:var(--t3);display:block;margin-top:10px">Drag in the scene to ${t === "pen" ? `draw a ${kind.toLowerCase()}` : `paint ${kind.toLowerCase()}`}.</small>`;
 }
