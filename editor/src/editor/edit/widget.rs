@@ -124,6 +124,7 @@ pub fn draw(mut ed: ResMut<Editor>, view: Res<View>, mut g: Gizmos, mut w: Gizmo
     pen::draw(&ed, &view, &mut w);
     light::draw(&ed, &view, &mut w);
     sockets::draw(&ed, &view, &mut w);
+    crate::editor::vehicles::draw(&ed, &view, &mut w);
     camera::draw(&ed, &view, &mut g, &mut w);
     // a selected Sound part: where it is heard at full volume, and how far it carries (as seen, and level)
     if let Some((p, f)) = ed.selected.and_then(|id| ed.level.get(id)).filter(|_| ed.placing.is_none()).and_then(|p| Some((p, ed.level.sounds.get(&p.sound.as_ref()?.sound)?))) {

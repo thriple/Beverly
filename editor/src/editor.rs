@@ -19,6 +19,7 @@ mod vector;
 mod camera;
 mod light;
 mod sockets;
+pub mod vehicles;
 mod texture;
 pub(crate) mod mcp;
 pub(crate) mod theme;

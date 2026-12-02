@@ -109,6 +109,7 @@ pub(super) fn describe(ed: &Editor, p: &Part) -> Value {
     if let Some(par) = p.parent { v["parent_name"] = json!(name(par)); }
     let kids = ed.level.children(p.id);
     if !kids.is_empty() { v["children"] = json!(kids.iter().map(|k| json!({"id": k, "name": name(*k)})).collect::<Vec<_>>()); }
+    if let Some(veh) = &p.vehicle { v["vehicle"] = describe_vehicle(ed, p, veh); }
     if !p.sockets.is_empty() { v["sockets"] = json!(p.sockets.iter().map(|s| describe_socket(ed, p, s)).collect::<Vec<_>>()); }
     if !p.strokes.is_empty() { v["painted"] = json!({"strokes": p.strokes.len(), "materials": p.painted()}); }
     v["sounds"] = Value::Object(p.sounds.iter().map(|h| (h.on.clone(), json!(h.sound))).collect());
@@ -130,3 +131,21 @@ pub(super) fn describe(ed: &Editor, p: &Part) -> Value {
 }
 
 pub(super) fn list_or_none(x: &[&str]) -> String { if x.is_empty() { "none".into() } else { x.join(", ") } }
+
+/// What a vehicle's model was found to have, in the world: its front, wheels, axles, lights and centre of mass
+/// (`vehicle::Layout`), or that its model hasn't loaded.
+pub(super) fn describe_vehicle(ed: &Editor, p: &Part, v: &crate::vehicle::Vehicle) -> Value {
+    let Some(pieces) = p.model.as_deref().and_then(|m| ed.geo.pieces.get(m)) else { return json!({"found": "its model hasn't loaded yet"}) };
+    let l = crate::vehicle::Layout::find(pieces, v.turn_around);
+    let a = crate::world::part_affine(p);
+    let turn = Quat::from_array(p.rot).normalize();
+    let round = |v: Vec3| settings::nums(&v.to_array().map(|x| (x * 1e3).round() / 1e3 + 0.0));
+    let scale = Vec3::from(p.size).max_element();
+    json!({
+        "front": round(turn * l.forward),
+        "wheels": l.wheels.iter().map(|w| json!({"name": w.name, "at": round(a.transform_point3(w.centre)), "radius": settings::num((w.radius * scale * 1e3).round() / 1e3)})).collect::<Vec<_>>(),
+        "axles": l.axles.iter().map(|ax| ax.iter().map(|i| l.wheels[*i].name.clone()).collect::<Vec<_>>()).collect::<Vec<_>>(),
+        "lights": l.lamps.iter().map(|(k, v)| json!({"kind": format!("{k:?}"), "pieces": v.len()})).collect::<Vec<_>>(),
+        "centre_of_mass": round(a.transform_point3(l.centre_of_mass(v))),
+    })
+}

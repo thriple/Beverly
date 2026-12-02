@@ -27,4 +27,5 @@ pub mod shader;
 pub mod shapes;
 pub mod sound;
 pub mod update;
+pub mod vehicle;
 pub mod world;
