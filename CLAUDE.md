@@ -18,7 +18,8 @@ build by direct manipulation in 3D. The design lives in `docs/design.html` (keep
 - **The overhaul (user, 2026-12-02; `docs/overhaul.md`):** the editor is being rebuilt around the game being made:
   a start screen, a full-bleed stage, a top bar with mode pills, floating tools, the Tab menu as a library. Its layout
   is `docs/ui/overhaul-draft.html`; built on main with the new layout off and switched over in one release. Work from
-  the first game (a truck around a track) and build what it needs; the rest of the roadmap is the parts bin.
+  the first game (a truck around a track, built first in today's editor, then the new layout) and build what it needs;
+  the rest of the roadmap is the parts bin.
 - **The editor's look (user, 2026-11-17):** the user's redesign in `docs/ui/` is the source of truth for colours, type,
   icons and controls; the overhaul draft replaces its layout (frame, notches, dock): `HANDOFF.md`
   (frame, tab colours, type, panels, controls, icons, checklists for new tabs and controls), the boards in

@@ -1,7 +1,8 @@
 # The overhaul: Beverly built around the game you're making
 
 Written 2026-12-02 from the user's overhaul drafts (`docs/ui/overhaul-draft.html`, draft 8, published as a private
-page). Status: **agreed with the user 2026-12-02**; building the shell.
+page). Status: **agreed with the user 2026-12-02.** Order (user): **the track game first, in today's editor**, then the
+shell, whose Tab menu and library take the track game's pieces in.
 
 ## Why
 

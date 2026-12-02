@@ -781,32 +781,6 @@
    "order": 41
   },
   {
-   "id": "overhaul",
-   "name": "The overhaul: a clean stage",
-   "area": "Editor foundations",
-   "status": "planned",
-   "effort": "XL",
-   "needs": [
-    "ui-redesign",
-    "auto-panels",
-    "bake-cache",
-    "change-tracking"
-   ],
-   "what": "The editor rebuilt around the game you're making (docs/overhaul.md, docs/ui/overhaul-draft.html): a start screen (Character, Vehicle, Landscape, Interior), a full-bleed stage, a top bar with the Beverly menu, a Modes menu and pills for the modes in the scene, a floating toolbar and tool options, labels, sockets and noodles only for the selection, and the Tab menu as a library of folders and files.",
-   "chunks": [
-    "The pieces: floating windows remembered in the user's own settings, toggle drawers, number sliders with a box to type and scale notches (Macro to X-large), key hints as tooltips",
-    "Full-bleed stage and top bar: Beverly menu, Modes menu, mode pills (UI, Screens, Animatics always shown), the island; the frame and the dock go",
-    "Toolbar (V, P, B) and tool options: a Draws or Paints drawer with the procedural settings below; the brush's size, strength, edge hardness and opacity",
-    "Selection: a clean stage; labels, sockets and noodles only for the selection and what it is wired to; settings beside the thing; the selection saved with the project",
-    "Tab menu and library: Beverly's starters and the project's own folders as a strip with pop-ups, breadcrumbs and Load a ...; the keys; thumbnails made in the background after the scene opens",
-    "Start screen and the switch: the four starts, each opening its starter or showing Coming later; the whole new layout released at once"
-   ],
-   "note": "Decided with the user 2026-12-02 after eight drafts. Built on main with the new layout off until all six parts are done, then switched over in one release (user: the whole layout at once). The scene list's code stays, not shown, until the editor shows where it belongs. MCP: mode.set and mode.add actions, list_library and place_from_library; the rest comes from setting descriptions.",
-   "order": 42,
-   "first_game": true,
-   "stage": "The overhaul"
-  },
-  {
    "id": "world-settings",
    "name": "World settings",
    "area": "World building",
@@ -818,7 +792,7 @@
    "what": "Per level, the kind of ground (endless solid ground, the default for the starters; none; terrain; ocean) and sky (an empty black sky by default; later the sky system) or interior; later wind, weather and boundaries. Space games get no ground at all.",
    "chunks": [],
    "note": "",
-   "order": 43,
+   "order": 42,
    "first_game": true,
    "stage": "The track game"
   },
@@ -834,7 +808,7 @@
    "what": "Named attachment frames on a part, with a type and rules for what fits, drawn as small pins: snap building, vehicle parts, docking bays, perches, seats, saddles and the attachments that come with a model all use them.",
    "chunks": [],
    "note": "Decided with the user 2026-11-20 (early groundwork for base-building, vehicles and riding). Replaces the separate ideas of snap points (Valheim, Subnautica), attachment nodes (KSP), docking ports and spots. Spots and claims for modules are sockets with a capacity. Asset prep's attachments come through them.",
-   "order": 44,
+   "order": 43,
    "first_game": true,
    "stage": "The track game"
   },
@@ -857,7 +831,7 @@
     "Driving: raycast suspension, tyre slip, steering that lessens with speed, brakes per axle, handbrake, Engine or Electric power, lights and signals; a chase camera noodled to the vehicle; drive it with Play; the MCP's vehicle tools"
    ],
    "note": "Split from vehicles (user, 2026-12-02): the prototype (docs/vehicles-prototype/) carries over. Built on the vehicles branch like the rest of Vehicles, merged part by part.",
-   "order": 45,
+   "order": 44,
    "first_game": true,
    "stage": "The track game"
   },
@@ -875,7 +849,7 @@
    "what": "Simple roads drawn with the pen: a road along the pen's curve with asphalt, centre markings and edges, its width (with scales), solid to vehicles. The first road of the track game; the full roadway comes with roadway-detail.",
    "chunks": [],
    "note": "Changed with the user 2026-12-02: simple at first (user). The detailed roadway, its wear and the things alongside are roadway-detail. Cutting into terrain comes with terrain's curve tools; a city grid for big levels is a later feature.",
-   "order": 46,
+   "order": 45,
    "first_game": true,
    "stage": "The track game"
   },
@@ -893,9 +867,35 @@
    "what": "What makes the track a game: a welcome screen in the middle of the game window with START, a 3-2-1 countdown before the vehicle can move, a finish line (a zone across the road) that counts laps (a setting, 3 by default) with a lap readout, and a WINNER overlay when the last lap is done; wired with noodles.",
    "chunks": [],
    "note": "Asked for by the user 2026-12-02 for the track game. Built on zones' enter events and wires; the general HUD, screens, triggers and counters (hud, screens, triggers, flow, variables) come later and take these over. Done means the user builds it from a new project in Beverly (placed parts, settings and noodles, no code for this game), exports it with File > Export and plays it to WINNER; checked by tests/track, built only through the MCP server and played to WINNER by the scripted test.",
-   "order": 47,
+   "order": 46,
    "first_game": true,
    "stage": "The track game"
+  },
+  {
+   "id": "overhaul",
+   "name": "The overhaul: a clean stage",
+   "area": "Editor foundations",
+   "status": "planned",
+   "effort": "XL",
+   "needs": [
+    "ui-redesign",
+    "auto-panels",
+    "bake-cache",
+    "change-tracking"
+   ],
+   "what": "The editor rebuilt around the game you're making (docs/overhaul.md, docs/ui/overhaul-draft.html): a start screen (Character, Vehicle, Landscape, Interior), a full-bleed stage, a top bar with the Beverly menu, a Modes menu and pills for the modes in the scene, a floating toolbar and tool options, labels, sockets and noodles only for the selection, and the Tab menu as a library of folders and files.",
+   "chunks": [
+    "The pieces: floating windows remembered in the user's own settings, toggle drawers, number sliders with a box to type and scale notches (Macro to X-large), key hints as tooltips",
+    "Full-bleed stage and top bar: Beverly menu, Modes menu, mode pills (UI, Screens, Animatics always shown), the island; the frame and the dock go",
+    "Toolbar (V, P, B) and tool options: a Draws or Paints drawer with the procedural settings below; the brush's size, strength, edge hardness and opacity",
+    "Selection: a clean stage; labels, sockets and noodles only for the selection and what it is wired to; settings beside the thing; the selection saved with the project",
+    "Tab menu and library: Beverly's starters and the project's own folders as a strip with pop-ups, breadcrumbs and Load a ...; the keys; thumbnails made in the background after the scene opens",
+    "Start screen and the switch: the four starts, each opening its starter or showing Coming later; the whole new layout released at once"
+   ],
+   "note": "Decided with the user 2026-12-02 after eight drafts. Built on main with the new layout off until all six parts are done, then switched over in one release (user: the whole layout at once). The scene list's code stays, not shown, until the editor shows where it belongs. MCP: mode.set and mode.add actions, list_library and place_from_library; the rest comes from setting descriptions.",
+   "order": 47,
+   "first_game": true,
+   "stage": "The overhaul"
   },
   {
    "id": "quality-tiers",
