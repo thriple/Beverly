@@ -179,6 +179,7 @@ const G = {
   house: (c) => `<path d="M20 44 50 20l30 24v26H20z" fill="${c}"/><rect x="44" y="52" width="12" height="18" fill="#0E0E10"/>`,
   sun: (c) => `<circle cx="50" cy="46" r="16" fill="${c}"/>${[0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<path d="M50 20v-8" stroke="${c}" stroke-width="4" stroke-linecap="round" transform="rotate(${a} 50 46)"/>`).join("")}`,
   cloud: (c) => `<path d="M24 62a14 14 0 0 1 4-27 18 18 0 0 1 34-4 15 15 0 0 1 14 31z" fill="${c}"/>`,
+  cam: (c) => `<rect x="18" y="30" width="44" height="32" rx="6" fill="${c}"/><path d="M62 40l20-10v32L62 52z" fill="${c}"/><circle cx="40" cy="46" r="8" fill="#0E0E10"/>`,
   folder: (c) => `<path d="M14 26h24l6 7h42v37H14z" fill="${c}" opacity=".85"/>`,
 };
 const thumb = (g, c, w = 100, h = 92) => `<svg viewBox="0 0 100 92" preserveAspectRatio="xMidYMid meet" width="${w}" height="${h}" aria-hidden="true">${G[g](c)}</svg>`;
@@ -206,6 +207,7 @@ const LIB = {
     F("Water", "wave", "Lakes, rivers and seas.", "water body", [I("Lake", "Still water"), I("River", "Flows along a curve"), I("Ocean", "Waves to the horizon")]),
     F("Plants", "tree", "Grass, trees and rocks.", "plant", [I("Grass", "A carpet that sways"), I("Trees", "Scatter along a curve"), I("Rocks", "Strewn about")]),
     F("Sound", "note", "Music and ambience.", "sound", [I("Music", "A track for this place", "mode:Audio"), I("Ambience", "Wind, birds, engines", "mode:Audio")]),
+    F("Cameras", "cam", "What the player sees.", "camera", [I("Chase camera", "Behind a vehicle", "camera"), I("Fixed camera", "Bolted in place", "camera"), I("Orbit", "Circles the player", "camera")]),
     F("Effects", "flame", "Fire, smoke and dust.", "effect", [I("Campfire", "Small and steady", "mode:Effects"), I("Wheel dust", "Kicked up by wheels", "mode:Effects")]),
   ]),
   Vehicles: F("Vehicles", "car", "", "", [
@@ -240,13 +242,19 @@ const LIB = {
   Effects: F("Effects", "flame", "", "", [F("Fire", "flame", "Flames and embers.", "effect", [I("Campfire", "Small and steady")]), F("Dust and smoke", "wave", "Puffs and trails.", "effect", [I("Wheel dust", "Behind each wheel")])]),
   UI: F("UI", "panel", "", "", [F("Readouts", "panel", "Speed, fuel, health.", "readout", [I("Speedometer", "km/h or mph"), I("Charge gauge", "The vehicle's battery")]), F("Maps", "hill", "A small map of the level.", "map", [I("Corner map", "Turns with you")])]),
   Screens: F("Screens", "panel", "", "", [F("Title", "panel", "The first thing players see.", "screen", [I("Title screen", "Start, settings, quit")]), F("Pause", "panel", "What Esc brings up.", "screen", [I("Pause menu", "Resume, settings")])]),
+  Cameras: F("Cameras", "cam", "", "", [
+    F("Follow", "cam", "Behind or beside what you play.", "camera", [I("Chase camera", "Behind a vehicle, swings into turns", "camera"), I("Over the shoulder", "Close behind a character", "camera")]),
+    F("Fixed", "cam", "Stays put, looks at the action.", "camera", [I("Fixed camera", "Bolted in place", "camera"), I("Tracking camera", "Stays put, turns to follow", "camera")]),
+    F("Cinematic", "film", "Moves on its own (rails come from the Pen).", "camera", [I("Orbit", "Circles the player", "camera"), I("Camera on a rail", "Draw the rail with the Pen", "camera")]),
+    F("Cockpit", "car", "From inside the vehicle.", "camera", [I("First person", "The driver's eyes", "camera"), I("Bonnet camera", "Low, on the bonnet", "camera")]),
+  ]),
   Animatics: F("Animatics", "film", "", "", [F("Shots", "film", "Camera shots.", "shot", [I("Shot", "Where the camera looks"), I("Move", "Dolly or orbit")])]),
 };
 const MODES = { World: ["#FFD60A", "#8C7DFF", "The scene itself"], Vehicles: ["#C6FF1A", "#B34DFF", "Driving things"], Terrain: ["#7BD88F", "#FFB020", "The ground"],
   Sky: ["#8FD3FF", "#FF7A59", "Sun, time and clouds"], Characters: ["#FF6EB4", "#2BF0C8", "People and creatures"], Interiors: ["#B77BFF", "#D8FF4A", "Rooms and buildings"],
   Audio: ["#19E0FF", "#FF7A59", "Sound"], Effects: ["#FF8A1F", "#1EA7FF", "Fire, smoke, sparks"], UI: ["#5C78FF", "#FFB020", "On-screen readouts"],
-  Screens: ["#B77BFF", "#D8FF4A", "Title, pause, results"], Animatics: ["#E9E7E2", "#19D3C5", "Shots and cutscenes"] };
-const CONTENT = ["Vehicles", "Terrain", "Sky", "Characters", "Interiors", "Audio", "Effects"], ALWAYS = ["UI", "Screens", "Animatics"];
+  Screens: ["#B77BFF", "#D8FF4A", "Title, pause, results"], Animatics: ["#E9E7E2", "#19D3C5", "Shots and cutscenes"], Cameras: ["#FF6B6B", "#4FD1C5", "What the player sees"] };
+const CONTENT = ["Vehicles", "Cameras", "Terrain", "Sky", "Characters", "Interiors", "Audio", "Effects"], ALWAYS = ["UI", "Screens", "Animatics"];
 
 // ---------- Starting points ----------
 const STARTS = [
@@ -267,12 +275,16 @@ const SETS = {
   terrain: [["Hills", ["Gentle", "Rolling", "Steep"], 1], ["Detail", ["Driving", "Walking"], 0]],
   any: [["Size", ["Small", "Medium", "Large"], 1], ["Colour", ["Cool", "Plain", "Warm"], 1]],
   // what the pen draws: the curve is the description, these make the thing along it
-  Road: [["Lanes", ["One", "Two", "Four"], 1], ["Markings", ["None", "Centre line", "Dashed"], 2], ["Kerbs", ["None", "Low", "High"], 0], ["Over bumps", ["Hugs the ground", "Smooths them", "Bridges gaps"], 1]],
-  Path: [["Surface", ["Dirt", "Gravel", "Stone"], 0], ["Edges", ["Soft", "Hard"], 0], ["Wander", ["Straight", "Some", "Lots"], 1]],
+  Road: [["Width", ["Thin", "Narrow", "Medium", "Wide", "Huge"], 2], ["Lanes", ["One", "Two", "Four"], 1], ["Markings", ["None", "Centre line", "Dashed"], 2], ["Kerbs", ["None", "Low", "High"], 0], ["Over bumps", ["Hugs the ground", "Smooths them", "Bridges gaps"], 1]],
+  Path: [["Width", ["Thin", "Narrow", "Medium", "Wide", "Huge"], 1], ["Surface", ["Dirt", "Gravel", "Stone"], 0], ["Edges", ["Soft", "Hard"], 0], ["Wander", ["Straight", "Some", "Lots"], 1]],
   Fence: [["Post spacing", ["Close", "Normal", "Wide"], 1], ["Height", ["Low", "Waist", "Tall"], 1], ["Rails", ["One", "Two", "Three"], 1], ["Lean", ["None", "Some", "Lots"], 0]],
   "Row of trees": [["Spacing", ["Close", "Normal", "Wide"], 1], ["Size", ["Small", "Medium", "Big"], 1], ["Variety", ["Same", "Mixed", "Wild"], 1]],
-  River: [["Flow", ["Still", "Gentle", "Fast"], 1], ["Banks", ["Grassy", "Sandy", "Rocky"], 1]],
+  River: [["Width", ["Thin", "Narrow", "Medium", "Wide", "Huge"], 2], ["Flow", ["Still", "Gentle", "Fast"], 1], ["Banks", ["Grassy", "Sandy", "Rocky"], 1]],
   // what the brush paints
+  "Camera rail": [["Speed", ["Crawl", "Steady", "Swoop"], 1], ["Smoothness", ["Tight", "Eased", "Floaty"], 1], ["Looks at", ["Along the rail", "The player", "A target"], 1]],
+  camera: [["Distance", ["Close", "Medium", "Far"], 1], ["Height", ["Low", "Shoulder", "High"], 1], ["Lag", ["Tight", "Smooth", "Floaty"], 1], ["Look ahead", ["Off", "Some", "Lots"], 1]],
+  // every brush: size ([ ]), strength, and edge softness (Shift+[ ])
+  brush: [["Size", ["Tiny", "Small", "Medium", "Large", "Huge"], 2], ["Strength", ["Light", "Soft", "Medium", "Firm", "Full"], 2], ["Edge softness", ["Hard", "Crisp", "Soft", "Softer", "Feathered"], 2]],
   Grass: [["Height", ["Short", "Medium", "Tall"], 1], ["Density", ["Sparse", "Even", "Lush"], 1], ["Flowers", ["None", "Some", "Lots"], 0]],
   Raise: [["Shape", ["Round", "Plateau", "Peak"], 0], ["Falloff", ["Soft", "Hard"], 0]],
   Mud: [["Wetness", ["Damp", "Wet", "Puddles"], 1], ["Tyre tracks", ["Keep", "Fade"], 0]],
@@ -283,7 +295,6 @@ const setsFor = (id) => SETS[kindOf(id)] || SETS.any;
 const setting = (id, k) => S.set[id]?.[k] ?? setsFor(id)[k][2];
 
 // ---------- Pen strokes: a curve, and what is made along it ----------
-const WIDTHS = ["Narrow", "Medium", "Wide"];
 const smooth = (P) => P.length < 3 ? `M${P.map((p) => p.join(" ")).join("L")}` :
   `M${P[0][0]} ${P[0][1]}` + P.slice(1, -1).map((p, i) => `Q${p[0]} ${p[1]} ${(p[0] + P[i + 2][0]) / 2} ${(p[1] + P[i + 2][1]) / 2}`).join("") + `L${P.at(-1)[0]} ${P.at(-1)[1]}`;
 function along(P, step) {                                      // points every `step` along the curve
@@ -296,22 +307,24 @@ function along(P, step) {                                      // points every `
   return out;
 }
 function strokeArt(st, id) {
-  const v = (k) => setting(id, k), W = [16, 30, 52][st.w], d = smooth(st.pts), line = (dd, c, w, extra = "") => `<path d="${dd}" stroke="${c}" stroke-width="${w}" fill="none" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
-  if (st.kind === "Road") { const w = W * [.7, 1, 1.7][v(0)];
-    return (v(2) ? line(d, "#d9d6cf", w + [0, 8, 14][v(2)]) : "") + line(d, "#3a3a40", w) + (v(1) ? line(d, "#f3f3f1", 3, v(1) === 2 ? `stroke-dasharray="18 14"` : "") : ""); }
-  if (st.kind === "Path") { const a = [0, 6, 14][v(2)], P = st.pts.map(([x, y], i) => [x + Math.sin(i * 1.7) * a, y + Math.cos(i * 1.3) * a]), dd = smooth(P), c = ["#b08a5a", "#a8a29a", "#8d8d93"][v(0)];
-    return (v(1) ? "" : line(dd, c, W * .6 + 10, `opacity=".35"`)) + line(dd, c, W * .6); }
-  if (st.kind === "Fence") { const h = [14, 26, 40][v(1)], lean = [0, 4, 10][v(3)], posts = along(st.pts, [30, 55, 90][v(0)]);
+  const v = (l) => setting(id, setsFor(id).findIndex((x) => x[0] === l)), W = [10, 18, 30, 46, 64][v("Width")] ?? 30, d = smooth(st.pts), line = (dd, c, w, extra = "") => `<path d="${dd}" stroke="${c}" stroke-width="${w}" fill="none" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
+  if (st.kind === "Road") { const w = W * [.7, 1, 1.7][v("Lanes")];
+    return (v("Kerbs") ? line(d, "#d9d6cf", w + [0, 8, 14][v("Kerbs")]) : "") + line(d, "#3a3a40", w) + (v("Markings") ? line(d, "#f3f3f1", 3, v("Markings") === 2 ? `stroke-dasharray="18 14"` : "") : ""); }
+  if (st.kind === "Path") { const a = [0, 6, 14][v("Wander")], P = st.pts.map(([x, y], i) => [x + Math.sin(i * 1.7) * a, y + Math.cos(i * 1.3) * a]), dd = smooth(P), c = ["#b08a5a", "#a8a29a", "#8d8d93"][v("Surface")];
+    return (v("Edges") ? "" : line(dd, c, W + 10, `opacity=".35"`)) + line(dd, c, W); }
+  if (st.kind === "Fence") { const h = [14, 26, 40][v("Height")], lean = [0, 4, 10][v("Lean")], posts = along(st.pts, [30, 55, 90][v("Post spacing")]);
     return posts.map(([x, y], i) => line(`M${x} ${y}L${x + lean * Math.sin(i * 2.1)} ${y - h}`, "#7a5a3c", 5)).join("") +
-      Array.from({ length: v(2) + 1 }, (_, r) => line(smooth(posts.map(([x, y], i) => [x + lean * Math.sin(i * 2.1) * (1 - r * .3), y - h * (1 - r * .35)])), "#9a7650", 3)).join(""); }
-  if (st.kind === "Row of trees") { const size = [14, 22, 34][v(1)], vary = [0, .3, .6][v(2)];
-    return along(st.pts, [50, 90, 140][v(0)]).map(([x, y], i) => { const r = size * (1 + vary * Math.sin(i * 2.7)); return line(`M${x} ${y}L${x} ${y - r}`, "#6b4f36", 5) + `<circle cx="${x}" cy="${y - r * 1.6}" r="${r}" fill="#2f7a3a"/>`; }).join(""); }
-  if (st.kind === "River") return line(d, ["#6b8f5a", "#d9c59a", "#8d8d93"][v(1)], W * 1.4 + 14) + line(d, "#3d8fd6", W * 1.4) + (v(0) ? line(d, "#9fd0ff", 2, `stroke-dasharray="${[0, 30, 12][v(0)]} 40"`) : "");
+      Array.from({ length: v("Rails") + 1 }, (_, r) => line(smooth(posts.map(([x, y], i) => [x + lean * Math.sin(i * 2.1) * (1 - r * .3), y - h * (1 - r * .35)])), "#9a7650", 3)).join(""); }
+  if (st.kind === "Row of trees") { const size = [14, 22, 34][v("Size")], vary = [0, .3, .6][v("Variety")];
+    return along(st.pts, [50, 90, 140][v("Spacing")]).map(([x, y], i) => { const r = size * (1 + vary * Math.sin(i * 2.7)); return line(`M${x} ${y}L${x} ${y - r}`, "#6b4f36", 5) + `<circle cx="${x}" cy="${y - r * 1.6}" r="${r}" fill="#2f7a3a"/>`; }).join(""); }
+  if (st.kind === "River") return line(d, ["#6b8f5a", "#d9c59a", "#8d8d93"][v("Banks")], W * 1.4 + 14) + line(d, "#3d8fd6", W * 1.4) + (v("Flow") ? line(d, "#9fd0ff", 2, `stroke-dasharray="${[0, 30, 12][v("Flow")]} 40"`) : "");
+  if (st.kind === "Camera rail") return line(d, "#2a2a30", 14) + line(d, "#c9ccd2", 3, `transform="translate(0 -5)"`) + line(d, "#c9ccd2", 3, `transform="translate(0 5)"`) +
+    along(st.pts, 60).map(([x, y]) => `<g transform="translate(${x} ${y - 26})"><rect x="-14" y="-9" width="22" height="18" rx="3" fill="#FF6B6B" opacity=".55"/><path d="M8-4l9-5v18l-9-5z" fill="#FF6B6B" opacity=".55"/></g>`).filter((_, i, a) => i === 0 || i === a.length - 1).join("");
   return line(d, MODES[S.mode][0], 6);
 }
 function strokeThings() {
   return S.strokes.map((st, i) => { const id = "stroke" + i, n = S.strokes.slice(0, i + 1).filter((x) => x.kind === st.kind).length;
-    return { id, name: `${st.kind} ${n}`, note: WIDTHS[st.w], at: st.pts[Math.floor(st.pts.length / 2)], set: id,
+    return { id, name: `${st.kind} ${n}`, note: setsFor(id)[0][0] === "Width" ? setsFor(id)[0][1][setting(id, 0)] : "", at: st.pts[Math.floor(st.pts.length / 2)], set: id,
       art: strokeArt(st, id) + `<path d="${smooth(st.pts)}" stroke="#000" stroke-opacity="0" stroke-width="34" fill="none" pointer-events="stroke"/>` }; });   // a wide grip to select it by
 }
 
@@ -367,6 +380,12 @@ function things() {
   }
   const g = T.findIndex((t) => ["ground", "terrain", "room", "stage"].includes(t.id));
   T.splice(g + 1, 0, ...strokeThings());
+  if (S.cam) {                                                 // the game's camera: a noodle to what it follows
+    const [at, follows] = { Vehicle: [[1380, 330], "truck"], Character: [[1220, 300], "hero"], Landscape: [[330, 260], "spawn"], Interior: [[1240, 230], null] }[S.start];
+    T.push({ id: "cam", name: `Camera: ${S.cam}`, note: follows ? `Follows the ${T.find((t) => t.id === follows).name.toLowerCase()}` : "Looks at the room", at: [at[0], at[1] - 30], set: "camera", look: follows,
+      art: `<g transform="translate(${at[0] - 40} ${at[1] - 40}) scale(.8)"><rect x="18" y="30" width="44" height="32" rx="6" fill="#2a2a30" stroke="#FF6B6B" stroke-width="3"/><path d="M62 40l20-10v32L62 52z" fill="#2a2a30" stroke="#FF6B6B" stroke-width="3"/><circle cx="40" cy="46" r="8" fill="#FF6B6B"/></g>`,
+      wires: follows ? [follows] : [] });
+  }
   // a thing whose noodle ends at the selection is linked too
   for (const t of T) t.linked = (t.wires || []).concat(T.filter((o) => (o.wires || []).includes(t.id)).map((o) => o.id));
   return T;
@@ -382,6 +401,8 @@ function build() {
       s += `<path d="M${x1} ${y1}C${x1 + 160} ${y1} ${x2 - 160} ${y2} ${x2} ${y2}" stroke="#F3F3F1" stroke-width="6" fill="none" stroke-linecap="round" pointer-events="none"/>` +
         [[x1, y1], [x2, y2]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="13" fill="#0E0E10" stroke="${c}" stroke-width="5" pointer-events="none"/>`).join("");
     }
+    if (sel.id === "cam") { const [x, y] = sel.at, [tx, ty] = sel.look ? T.find((t) => t.id === sel.look).at : [800, 500];   // what it sees
+      s += `<path d="M${x} ${y + 30}L${tx - 260} ${ty + 180}M${x} ${y + 30}L${tx + 260} ${ty + 180}M${x} ${y + 30}L${tx - 260} ${ty - 150}M${x} ${y + 30}L${tx + 260} ${ty - 150}" stroke="#FF6B6B" stroke-width="2" stroke-dasharray="8 8" opacity=".8" pointer-events="none"/>`; }
     for (const [x, y] of sel.sockets || []) s += `<g pointer-events="none"><circle cx="${x}" cy="${y}" r="14" fill="none" stroke="${c}" stroke-width="4"/><circle cx="${x}" cy="${y}" r="4" fill="${c}"/></g>`;
   }
   $("scene").innerHTML = s;
@@ -454,8 +475,8 @@ const TOOLS = [["select", "Select", "V", `<path d="M6 3l13 7-6 2-2 6z" fill="cur
 $("toolbtns").innerHTML = TOOLS.map(([id, n, k, svg]) => `<button class="tool" data-tool="${id}" title="${n} (${k})"><svg viewBox="0 0 24 24">${svg}</svg><kbd>${k}</kbd></button>`).join("");
 const OPT = {
   select: () => [["Picks", ["Things", "Sockets", "Noodles"]], ["Snap", ["Off", "Grid", "Sockets"]]],
-  pen: (m) => [["Draws", { Vehicles: ["Body panel", "Trim line"], Sky: ["Flight path"], Interiors: ["Wall", "Railing"] }[m] || ["Road", "Path", "Fence", "Row of trees", "River"]], ["Width", WIDTHS]],
-  brush: (m) => [["Paints", { Terrain: ["Raise", "Lower", "Smooth", "Grass", "Mud"], Vehicles: ["Colour", "Dirt", "Decal"], Characters: ["Skin", "Fabric", "Hair"], Sky: ["Cloud", "Clear sky"] }[m] || ["Grass", "Flowers", "Rocks"]], ["Size", ["Small", "Medium", "Large"]], ["Strength", ["Soft", "Medium", "Hard"]]],
+  pen: (m) => [["Draws", { Vehicles: ["Body panel", "Trim line"], Sky: ["Flight path"], Interiors: ["Wall", "Railing"], Cameras: ["Camera rail"] }[m] || ["Road", "Path", "Fence", "Row of trees", "River"]]],
+  brush: (m) => [["Paints", { Terrain: ["Raise", "Lower", "Smooth", "Grass", "Mud"], Vehicles: ["Colour", "Dirt", "Decal"], Characters: ["Skin", "Fabric", "Hair"], Sky: ["Cloud", "Clear sky"] }[m] || ["Grass", "Flowers", "Rocks"]]],
 };
 function setTool(t) {
   S.tool = t;
@@ -470,15 +491,16 @@ function setTool(t) {
   showProc();
   if (t !== "select" && S.picked && !S.picked.startsWith("stroke")) pick(null);
 }
-const optVal = (t, l, ws) => (S.opt[t] ||= {})[l] ?? ws[l === "Width" ? 1 : 0];
+const optVal = (t, l, ws) => (S.opt[t] ||= {})[l] ?? ws[0];
 // The second section: the procedural settings of what the tool makes. They change the stroke just drawn (or the
 // one selected) at once, and the next one starts from them.
 function showProc() {
   const t = S.tool, [l, ws] = OPT[t](S.mode)[0], kind = optVal(t, l, ws), box = $("proc"); if (!box) return;
-  if (!SETS[kind]) { box.innerHTML = `<small style="color:var(--t3)">Drag in the scene to ${t === "pen" ? "draw" : "paint"}.</small>`; return; }
+  const group = (title, note, id) => `<h4 class="sec">${title}<span>${note}</span></h4><div style="display:grid;gap:10px;margin-top:10px">${sliders(id)}</div>`;
   const cur = t === "pen" && S.cur != null && S.strokes[S.cur]?.kind === kind ? "stroke" + S.cur : null, id = cur || "def:" + kind;
-  box.innerHTML = `<h4 class="sec">${kind} settings<span>${cur ? `${T.find((x) => x.id === cur)?.name ?? ""} · changes it now` : "for the next one"}</span></h4>` +
-    `<div style="display:grid;gap:10px;margin-top:10px">${sliders(id)}</div><small style="color:var(--t3);display:block;margin-top:10px">Drag in the scene to ${t === "pen" ? `draw a ${kind.toLowerCase()}` : `paint ${kind.toLowerCase()}`}.</small>`;
+  box.innerHTML = (t === "brush" ? group("Brush", "<kbd>[</kbd><kbd>]</kbd> size, with Shift softness", "brush") : "") +
+    (SETS[kind] ? group(`${kind} settings`, cur ? `${T.find((x) => x.id === cur)?.name ?? ""} · changes it now` : "for the next one", id) : "") +
+    `<small style="color:var(--t3);display:block;margin-top:10px">Drag in the scene to ${t === "pen" ? `draw a ${kind.toLowerCase()}` : `paint ${kind.toLowerCase()}`}.</small>`;
 }
 $("toolbtns").addEventListener("click", (e) => { const b = e.target.closest("[data-tool]"); if (b) setTool(b.dataset.tool); });
 $("optbody").addEventListener("click", (e) => {
@@ -494,8 +516,6 @@ $("optbody").addEventListener("click", (e) => {
   const row = dr.dataset.row, v = b.dataset.v; S.opt[S.tool][row] = v;
   dr.querySelectorAll("[data-v]").forEach((x) => x.setAttribute("aria-pressed", x === b));
   dr.querySelector(".head b").textContent = v; close(dr);
-  const [dl, dws] = OPT.pen(S.mode)[0];
-  if (row === "Width" && S.tool === "pen" && S.strokes[S.cur]?.kind === optVal("pen", dl, dws)) { S.strokes[S.cur].w = WIDTHS.indexOf(v); build(); }
   if (dr === document.querySelector("#optbody .drawer")) showProc();
 });
 $("optbody").addEventListener("input", slid);
@@ -517,7 +537,7 @@ $("scene").addEventListener("pointerup", () => {
   if (!drawing) return; const pts = drawing; drawing = null; live.remove();
   if (pts.length < 3) return;
   const [l, ws] = OPT.pen(S.mode)[0], kind = optVal("pen", l, ws), i = S.strokes.length;
-  S.strokes.push({ kind, w: WIDTHS.indexOf(optVal("pen", "Width", WIDTHS)), pts });
+  S.strokes.push({ kind, pts });
   S.set["stroke" + i] = { ...S.set["def:" + kind] }; S.cur = i;
   build(); showProc(); island(`${kind} drawn: change it in the tool options, or select it later`);
 });
@@ -606,10 +626,11 @@ function use(x) {
   if (kind === "sky") { S.sky = x.n; (S.set.sky ||= {})[0] = { "Clear day": 2, "Golden hour": 4, "Night": 5 }[x.n]; addMode("Sky"); }
   if (kind === "clouds") { S.clouds = x.n; (S.set.clouds ||= {})[0] = { "Fair weather": 1, "Overcast": 3, "Storm": 3 }[x.n]; addMode("Sky"); }
   if (kind === "mode") addMode(arg);
+  if (kind === "camera") { S.cam = x.n; addMode("Cameras"); }
   toggleMenu(false); build();
   const outdoor = S.start === "Vehicle" || S.start === "Landscape";
   island(kind === "terrain" ? `Terrain added: ${x.n}. Your vehicle drives on it.` : (kind === "sky" || kind === "clouds") && !outdoor ? `${x.n} shows through the windows` :
-    kind === "sky" ? `${x.n} sky: click it to set the sun and time` : kind === "clouds" ? `${x.n} clouds: click one to set cover and wind` : kind === "mode" ? `${x.n} added · ${arg} is now at the top` : `Placed ${x.n}: drag it into place`);
+    kind === "sky" ? `${x.n} sky: click it to set the sun and time` : kind === "clouds" ? `${x.n} clouds: click one to set cover and wind` : kind === "camera" ? `${x.n}: select it to set distance and lag` : kind === "mode" ? `${x.n} added · ${arg} is now at the top` : `Placed ${x.n}: drag it into place`);
 }
 $("strip").addEventListener("click", (e) => { const b = e.target.closest("[data-card]"); if (b) openSub(+b.dataset.card); });
 $("crumbs").addEventListener("click", (e) => { const b = e.target.closest("[data-up]"); if (b) { S.path = S.path.slice(0, +b.dataset.up); showStrip(); } });
@@ -633,6 +654,10 @@ addEventListener("keydown", (e) => {
   if (k === "Tab") { e.preventDefault(); toggleMenu(); return; }
   if (!menuOpen) {
     if (k === "Escape") { if (S.picked) pick(null); closeDrops(); }
+    if (S.tool === "brush" && (e.code === "BracketLeft" || e.code === "BracketRight")) {   // [ ] size, Shift+[ ] edge softness
+      const k2 = e.shiftKey ? 2 : 0, words = SETS.brush[k2][1], v = Math.max(0, Math.min(words.length - 1, setting("brush", k2) + (e.code === "BracketRight" ? 1 : -1)));
+      (S.set.brush ||= {})[k2] = v; showProc(); island(`${SETS.brush[k2][0]}: ${words[v]}`); return;
+    }
     const t = { v: "select", p: "pen", b: "brush" }[k.toLowerCase()];
     if (t && !e.ctrlKey && !e.metaKey) setTool(t);
     return;
@@ -663,8 +688,8 @@ function open(state) {
   if (S.picked) island(`${S.name || "Scene"} opened with ${T.find((t) => t.id === S.picked)?.name} selected`);
 }
 function begin(start, where = "On land") {
-  const modes = { Character: ["Characters"], Vehicle: ["Vehicles"], Landscape: ["Terrain"], Interior: ["Interiors"] }[start];
-  open({ start, where, terrain: null, sky: null, clouds: null, set: {}, strokes: [], cur: null, opt: {}, modes, picked: null, mode: modes[0], tool: "select" });   // nothing selected: a clean stage
+  const modes = { Character: ["Characters", "Cameras"], Vehicle: ["Vehicles", "Cameras"], Landscape: ["Terrain"], Interior: ["Interiors"] }[start];
+  open({ start, where, cam: { Vehicle: "Chase camera", Character: "Over the shoulder" }[start] || null, terrain: null, sky: null, clouds: null, set: {}, strokes: [], cur: null, opt: {}, modes, picked: null, mode: modes[0], tool: "select" });   // nothing selected: a clean stage
   island(start === "Landscape" ? `New landscape: ${where.toLowerCase()} · click anything to select it` : start === "Vehicle" ? "New vehicle, on endless ground · click anything to select it" : `New ${start.toLowerCase()} · click anything to select it`);
 }
 function goStart() { toggleMenu(false); closeDrops(); $("hud").hidden = true; $("start").hidden = false; }
