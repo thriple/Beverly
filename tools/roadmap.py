@@ -18,6 +18,8 @@ SESSIONS = {"S": 0.5, "M": 1}
 # before (author the world, put someone in it, make it alive, ...). Every unbuilt feature names its stage; a feature's stage is
 # never earlier than the stage of anything it needs. What a level can do at the end of each stage is the second item.
 STAGES = [
+    ("The overhaul", "The editor rebuilt around the game you're making (docs/overhaul.md, user 2026-12-02): start screen, clean stage, top bar and modes, floating tools, the Tab menu as a library. Built first."),
+    ("The track game", "The overhaul's first playable game (docs/overhaul.md): the user's truck around a track on endless ground, a procedural road with its details and things alongside, sky and clouds, a chase camera, laps."),
     ("Foundations", "The systems everything stands on: data, input and control, renderer budgets, logic plumbing, modules. Little new to see; everything after gets cheaper."),
     ("Interface", "The editor's own interface and the games' UI: the tab strip, the patchbay, HUD, screens, problems and budgets."),
     ("Author the world: land, sea and sky", "A level you can author as a place: terrain, water, weather, light, foliage and scatter, with structures and kits."),

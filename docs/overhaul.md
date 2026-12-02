@@ -1,7 +1,7 @@
 # The overhaul: Beverly built around the game you're making
 
 Written 2026-12-02 from the user's overhaul drafts (`docs/ui/overhaul-draft.html`, draft 8, published as a private
-page). Status: **plan, waiting for the user's go-ahead.**
+page). Status: **agreed with the user 2026-12-02**; building the shell.
 
 ## Why
 
@@ -42,8 +42,9 @@ a time and nothing tested it against actually making a game. From here:
 
 ## Order
 
-Each part is a session or two, ends with every check passing, and is its own release. The editor stays usable
-throughout: what hasn't moved yet keeps working where it is.
+Each part is a session or two and ends with every check passing. **The whole layout switches at once** (user): the
+shell is built on main with the new layout off, and released when all six parts are done. Until then the current
+editor is what ships.
 
 ### The shell (about 7–9 sessions)
 
@@ -55,8 +56,7 @@ throughout: what hasn't moved yet keeps working where it is.
 2. **Full-bleed stage and top bar:**
    - Beverly ▾, Modes ▾ and the pills. Today's tabs map to modes: Level → World, UI/HUD → UI, and Audio, Effects,
      Screens and Animatics keep their names. Modes that aren't built show as *Coming later*.
-   - The frame and notches go. Whatever hasn't been moved yet waits in one floating window, so nothing is lost on
-     the way.
+   - The frame, notches and dock go. The scene list's code stays, not shown, until we find where it belongs (user).
 3. **Toolbar and tool options:**
    - V, P and B as above.
    - The pen and brush panels move into the tool options window with the draft's layout.
@@ -69,33 +69,35 @@ throughout: what hasn't moved yet keeps working where it is.
    - The strip, pop-ups, subfolders, breadcrumbs, Load a ___… and the keys.
    - Library folders: Beverly's starters as they are today (shapes, lights, cameras, zones…).
    - Thumbnails in the background.
-6. **Start screen:**
+6. **Start screen and the switch:**
    - The four starts. Each opens its starter scene once its systems exist, and shows *Coming later* until then.
    - Landscape (on land) works first, on today's ground, grass and lights.
+   - Then the new layout becomes the editor, in one release.
 
-### The first game: drive a truck down a road under a sky (about 11–13 sessions)
+### The first game: the truck around a track (about 12–14 sessions)
 
-The user's own walk-through: a vehicle, then ground, then a road, then sky and clouds, then a camera, then play.
+The user makes a vehicle that goes around a track, with things placed along the sides (the user provides trees). The
+road has to look good: everything a real roadway has, not just asphalt and paint. Terrain comes after.
 
-7. **Sky and clouds:**
-   - A sky dropped from the Tab menu, with sun, time of day and day length.
-   - A cloud system with cover, height and wind.
-   - A *Sky* pill when there is one. (Roadmap `sky`.)
-8. **Endless ground and the pen's makers:**
-   - Endless, solid ground as the starters' default.
-   - The pen draws **Road** (width, lanes, markings, kerbs, over bumps), **Path**, **Fence**, **Row of trees** and
-     **River** along its curve, each with procedural settings.
-   - The settings change the stroke just drawn or the selected one, and the next one starts from them.
-   - Built on today's strips (`pen.rs`). Small levels only; a city grid for big levels comes later.
-9. **Vehicles, chunk 1** (on the `vehicles` branch, spec `docs/vehicles.md` with section 11b), after **sockets**
-   (one session on main, as already decided):
-   - The prototype's driving, tuning, parts and Adjust mode in Beverly.
-   - The Vehicles mode and pill.
-   - The Vehicle starter on endless ground with a **chase camera** noodled to the truck (Cameras mode and pill).
-10. **Terrain:** a terrain system in chunks with detail by distance and presets ready for driving (Rolling hills,
-    Off-road, Flat track, Mountain pass). Sculpt and surfaces (each with its grip) through the brush. A *Terrain*
-    pill. Solid to everything. (Roadmap `terrain`, `terrain-paint`.)
-11. **Play it:** a Play button in the top bar drives what's built. Then the next game decides what comes next.
+7. **Endless ground** (`world-settings`): endless, solid ground as the starters' default.
+8. **Sky and clouds** (`sky`): a sky from the Tab menu with sun, time of day and day length; a cloud system with
+   cover, height and wind; a *Sky* pill.
+9. **Sockets** (`sockets`), then **Drive a vehicle** (`vehicle-drive`, on the `vehicles` branch, spec
+   `docs/vehicles.md` with section 11b):
+   - The user's model with wheels, hinges and lights found from names, placed parts with arrows, the centre of mass,
+     Adjust, and undo like the level's.
+   - Driving as in the prototype; a chase camera noodled to the truck; Play drives it.
+10. **Roads and tracks** (`roads`, four parts):
+    1. The roadway from a pen curve: a cross-section of asphalt, paint, kerbs and rumble strips, shoulders, gravel and
+       grass verges; width (with scales), lanes and markings; banking and smooth rises; solid to vehicles.
+    2. Detail that makes it look right: wear, patches, tyre marks, cracks and edge breakup where it meets the ground.
+    3. Things alongside: barriers, posts, signs, cones and the user's trees, placed along the road with the scatter's
+       rules and kept off the roadway.
+    4. The track: a closed loop, start and finish, checkpoints, laps and lap times.
+11. **Then terrain** (`terrain`): the next big system, with its presets for driving and roads that cut and fill.
+
+The pen's other makers in the draft (path, fence, row of trees, river) come when a game needs them; the fence and
+the trees along a road are part 3 above.
 
 ## What the MCP server gets
 
@@ -114,25 +116,24 @@ The pen's makers change the level. Each says which step it runs in (after the pe
 uses (the project's precision for spacing). Each has a test showing no other step undoes it. Sky and ground own only
 themselves.
 
-## Rule changes (CLAUDE.md, on approval)
+## Rule changes (CLAUDE.md, done)
 
 - **The editor's look:** the layout comes from `docs/ui/overhaul-draft.html` (and this plan). The colours, type,
   icons and Motion kit still come from `docs/ui/`.
 - **Keys:** Tab opens the **Tab menu** (no longer the parts pop-up); V, P and B are the tools; `[ ]` is brush size
   and `Shift+[ ]` edge hardness.
 
-## The roadmap
+## The roadmap (done 2026-12-02)
 
-- **A new feature, `overhaul`:** XL, with parts 1–6 above.
-- **The first game's features move up:** `sky`, `terrain`, `terrain-paint`, the pen makers and `vehicles` chunk 1.
-  Everything else stays where it is, as the parts bin.
-- **Help > Features and `docs/roadmap.html`:** they show the new order once `tools/roadmap.py` runs.
+- **Two new stages at the top** of the build ladder (`tools/roadmap.py`): *The overhaul* (`overhaul`, XL, parts 1–6)
+  and *The track game* (`world-settings`, `sky`, `sockets`, `vehicle-drive`, `roads`).
+- **`vehicle-drive`** is the first part of `vehicles`, split off; `roads` is reworked for small levels with the four
+  parts above (cutting into terrain stays with terrain's curve tools).
+- **Everything else stays where it is,** as the parts bin.
 
-## Questions for the user
+## Answers (user, 2026-12-02)
 
-1. **Scene list and Assets panel:** the library replaces Assets. Should the scene list (everything in the level, by
-   name) become a window from Beverly ▾, or go?
-2. **During the switch:** move things in the order above and keep the rest in one floating window until it moves
-   (the plan as written), or switch the whole layout in one go?
-3. **The first game:** drive the truck down a road under a sky, as above? It brings Vehicles chunk 1 (and with it
-   `sockets`) earlier than the old roadmap had it.
+1. **Scene list:** its code stays; we find where it belongs as we go.
+2. **Switching over:** the whole layout at once.
+3. **The first game:** yes: the truck around a track, with things along the sides and a road that looks good. Then
+   terrain.
