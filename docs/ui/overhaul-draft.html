@@ -73,6 +73,9 @@ kbd{font:500 12px var(--mono);background:var(--field);border:1px solid rgba(255,
 #options .body{padding:2px 14px 14px;display:grid;gap:12px;align-content:start;overflow:auto}
 #options h3{margin:0;font:700 15px var(--sans)}
 #options h3 span{color:var(--t3);font-weight:400}
+.num{display:flex;align-items:center;gap:5px;color:var(--t2)}
+.num input{width:58px;background:var(--field);border:1px solid rgba(255,255,255,.14);border-radius:6px;color:var(--t1);font:500 13px var(--mono);padding:2px 6px;text-align:right}
+.num input:focus{outline:2px solid var(--accent);outline-offset:1px}
 .drawer{background:var(--field);border-radius:10px}
 .drawer .head{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;border:0;background:none;padding:8px 10px;font-size:13px;color:var(--t2)}
 .drawer .head b{color:var(--t1);margin-left:auto}
@@ -275,16 +278,18 @@ const SETS = {
   terrain: [["Hills", ["Gentle", "Rolling", "Steep"], 1], ["Detail", ["Driving", "Walking"], 0]],
   any: [["Size", ["Small", "Medium", "Large"], 1], ["Colour", ["Cool", "Plain", "Warm"], 1]],
   // what the pen draws: the curve is the description, these make the thing along it
-  Road: [["Width", ["Thin", "Narrow", "Medium", "Wide", "Huge"], 2], ["Lanes", ["One", "Two", "Four"], 1], ["Markings", ["None", "Centre line", "Dashed"], 2], ["Kerbs", ["None", "Low", "High"], 0], ["Over bumps", ["Hugs the ground", "Smooths them", "Bridges gaps"], 1]],
-  Path: [["Width", ["Thin", "Narrow", "Medium", "Wide", "Huge"], 1], ["Surface", ["Dirt", "Gravel", "Stone"], 0], ["Edges", ["Soft", "Hard"], 0], ["Wander", ["Straight", "Some", "Lots"], 1]],
+  Road: [["Width", null, 7, { min: 1, max: 20, unit: "m" }], ["Lanes", ["One", "Two", "Four"], 1], ["Markings", ["None", "Centre line", "Dashed"], 2], ["Kerbs", ["None", "Low", "High"], 0], ["Over bumps", ["Hugs the ground", "Smooths them", "Bridges gaps"], 1]],
+  Path: [["Width", null, 2, { min: 1, max: 20, unit: "m" }], ["Surface", ["Dirt", "Gravel", "Stone"], 0], ["Edges", ["Soft", "Hard"], 0], ["Wander", ["Straight", "Some", "Lots"], 1]],
   Fence: [["Post spacing", ["Close", "Normal", "Wide"], 1], ["Height", ["Low", "Waist", "Tall"], 1], ["Rails", ["One", "Two", "Three"], 1], ["Lean", ["None", "Some", "Lots"], 0]],
   "Row of trees": [["Spacing", ["Close", "Normal", "Wide"], 1], ["Size", ["Small", "Medium", "Big"], 1], ["Variety", ["Same", "Mixed", "Wild"], 1]],
-  River: [["Width", ["Thin", "Narrow", "Medium", "Wide", "Huge"], 2], ["Flow", ["Still", "Gentle", "Fast"], 1], ["Banks", ["Grassy", "Sandy", "Rocky"], 1]],
+  River: [["Width", null, 8, { min: 1, max: 20, unit: "m" }], ["Flow", ["Still", "Gentle", "Fast"], 1], ["Banks", ["Grassy", "Sandy", "Rocky"], 1]],
   // what the brush paints
   "Camera rail": [["Speed", ["Crawl", "Steady", "Swoop"], 1], ["Smoothness", ["Tight", "Eased", "Floaty"], 1], ["Looks at", ["Along the rail", "The player", "A target"], 1]],
   camera: [["Distance", ["Close", "Medium", "Far"], 1], ["Height", ["Low", "Shoulder", "High"], 1], ["Lag", ["Tight", "Smooth", "Floaty"], 1], ["Look ahead", ["Off", "Some", "Lots"], 1]],
   // every brush: size ([ ]), strength, and edge softness (Shift+[ ])
-  brush: [["Size", ["Tiny", "Small", "Medium", "Large", "Huge"], 2], ["Strength", ["Light", "Soft", "Medium", "Firm", "Full"], 2], ["Edge softness", ["Hard", "Crisp", "Soft", "Softer", "Feathered"], 2]],
+  // numbers in fine steps, typed or slid: [label, null, start, { min, max, unit }]
+  brush: [["Size", null, 8, { min: 1, max: 100, unit: "m" }], ["Strength", null, 50, { min: 1, max: 100, unit: "%" }], ["Edge hardness", null, 50, { min: 0, max: 100, unit: "%" }],
+    ["Opacity", null, 100, { min: 1, max: 100, unit: "%" }]],
   Grass: [["Height", ["Short", "Medium", "Tall"], 1], ["Density", ["Sparse", "Even", "Lush"], 1], ["Flowers", ["None", "Some", "Lots"], 0]],
   Raise: [["Shape", ["Round", "Plateau", "Peak"], 0], ["Falloff", ["Soft", "Hard"], 0]],
   Mud: [["Wetness", ["Damp", "Wet", "Puddles"], 1], ["Tyre tracks", ["Keep", "Fade"], 0]],
@@ -307,7 +312,7 @@ function along(P, step) {                                      // points every `
   return out;
 }
 function strokeArt(st, id) {
-  const v = (l) => setting(id, setsFor(id).findIndex((x) => x[0] === l)), W = [10, 18, 30, 46, 64][v("Width")] ?? 30, d = smooth(st.pts), line = (dd, c, w, extra = "") => `<path d="${dd}" stroke="${c}" stroke-width="${w}" fill="none" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
+  const v = (l) => setting(id, setsFor(id).findIndex((x) => x[0] === l)), W = (v("Width") ?? 7) * 4.4, d = smooth(st.pts), line = (dd, c, w, extra = "") => `<path d="${dd}" stroke="${c}" stroke-width="${w}" fill="none" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
   if (st.kind === "Road") { const w = W * [.7, 1, 1.7][v("Lanes")];
     return (v("Kerbs") ? line(d, "#d9d6cf", w + [0, 8, 14][v("Kerbs")]) : "") + line(d, "#3a3a40", w) + (v("Markings") ? line(d, "#f3f3f1", 3, v("Markings") === 2 ? `stroke-dasharray="18 14"` : "") : ""); }
   if (st.kind === "Path") { const a = [0, 6, 14][v("Wander")], P = st.pts.map(([x, y], i) => [x + Math.sin(i * 1.7) * a, y + Math.cos(i * 1.3) * a]), dd = smooth(P), c = ["#b08a5a", "#a8a29a", "#8d8d93"][v("Surface")];
@@ -324,7 +329,7 @@ function strokeArt(st, id) {
 }
 function strokeThings() {
   return S.strokes.map((st, i) => { const id = "stroke" + i, n = S.strokes.slice(0, i + 1).filter((x) => x.kind === st.kind).length;
-    return { id, name: `${st.kind} ${n}`, note: setsFor(id)[0][0] === "Width" ? setsFor(id)[0][1][setting(id, 0)] : "", at: st.pts[Math.floor(st.pts.length / 2)], set: id,
+    return { id, name: `${st.kind} ${n}`, note: setsFor(id)[0][0] === "Width" ? `${setting(id, 0)} m wide` : "", at: st.pts[Math.floor(st.pts.length / 2)], set: id,
       art: strokeArt(st, id) + `<path d="${smooth(st.pts)}" stroke="#000" stroke-opacity="0" stroke-width="34" fill="none" pointer-events="stroke"/>` }; });   // a wide grip to select it by
 }
 
@@ -427,18 +432,24 @@ function place() {
   pop.style.left = Math.min(innerWidth - pop.offsetWidth - 14, Math.max(14, p.x + 24)) + "px";
   pop.style.top = Math.min(innerHeight - pop.offsetHeight - 14, Math.max(70, p.y + 10)) + "px";
 }
-const sliders = (id) => setsFor(id).map(([l, w], k) =>
-  `<div class="ws"><label>${l}<b>${w[setting(id, k)]}</b></label><input type="range" min="0" max="${w.length - 1}" value="${setting(id, k)}" data-k="${k}" data-id="${id}" aria-label="${l}"></div>`).join("");
+// A word slider (Lanes: One, Two, Four) or a number slider in steps of 1 with a box to type the number.
+const sliders = (id, hide = []) => setsFor(id).map(([l, w, , n], k) => hide.includes(l) ? "" : w ?
+  `<div class="ws"><label>${l}<b>${w[setting(id, k)]}</b></label><input type="range" min="0" max="${w.length - 1}" value="${setting(id, k)}" data-k="${k}" data-id="${id}" aria-label="${l}"></div>` :
+  `<div class="ws"><label>${l}<span class="num"><input type="number" min="${n.min}" max="${n.max}" step="1" value="${setting(id, k)}" data-k="${k}" data-id="${id}" aria-label="${l} (${n.unit})">${n.unit}</span></label>` +
+  `<input type="range" min="${n.min}" max="${n.max}" step="1" value="${setting(id, k)}" data-k="${k}" data-id="${id}" aria-label="${l}"></div>`).join("");
 function pick(id) { S.picked = id; if (id?.startsWith("stroke")) { S.cur = +id.slice(6); if (S.tool !== "select") setTool(S.tool); } build(); }
 // a slider beside a thing or in the tool options: store it, show its word, redraw what it changes
 function slid(e) {
   const { id, k } = e.target.dataset; if (!id) return;
-  (S.set[id] ||= {})[k] = +e.target.value;
-  e.target.previousElementSibling.querySelector("b").textContent = setsFor(id)[k][1][e.target.value];
+  const [, w, , n] = setsFor(id)[k], row = e.target.closest(".ws");
+  let v = +e.target.value;
+  if (n) { if (e.target.value === "" || Number.isNaN(v)) return; v = Math.max(n.min, Math.min(n.max, Math.round(v))); if (e.type === "change") e.target.value = v; }
+  (S.set[id] ||= {})[k] = v;
+  if (w) row.querySelector("b").textContent = w[v]; else row.querySelectorAll("input").forEach((x) => { if (x !== e.target) x.value = v; });
   build();
 }
 $("scene").addEventListener("click", (e) => { if (S.tool !== "select") return; const g = e.target.closest("[data-obj]"); pick(g && g.dataset.obj !== S.picked ? g.dataset.obj : null); });
-$("popover").addEventListener("input", slid);
+for (const ev of ["input", "change"]) $("popover").addEventListener(ev, slid);
 new ResizeObserver(place).observe(document.body);
 // clouds drift with the wind (the one moving thing)
 let drift = 0, lastT = performance.now();
@@ -496,9 +507,10 @@ const optVal = (t, l, ws) => (S.opt[t] ||= {})[l] ?? ws[0];
 // one selected) at once, and the next one starts from them.
 function showProc() {
   const t = S.tool, [l, ws] = OPT[t](S.mode)[0], kind = optVal(t, l, ws), box = $("proc"); if (!box) return;
-  const group = (title, note, id) => `<h4 class="sec">${title}<span>${note}</span></h4><div style="display:grid;gap:10px;margin-top:10px">${sliders(id)}</div>`;
+  const group = (title, note, id, hide) => `<h4 class="sec">${title}<span>${note}</span></h4><div style="display:grid;gap:10px;margin-top:10px">${sliders(id, hide)}</div>`;
   const cur = t === "pen" && S.cur != null && S.strokes[S.cur]?.kind === kind ? "stroke" + S.cur : null, id = cur || "def:" + kind;
-  box.innerHTML = (t === "brush" ? group("Brush", "<kbd>[</kbd><kbd>]</kbd> size, with Shift softness", "brush") : "") +
+  const sculpts = ["Raise", "Lower", "Smooth"].includes(kind);
+  box.innerHTML = (t === "brush" ? group("Brush", "<kbd>[</kbd><kbd>]</kbd> size, with Shift hardness", "brush", sculpts ? ["Opacity"] : []) : "") +
     (SETS[kind] ? group(`${kind} settings`, cur ? `${T.find((x) => x.id === cur)?.name ?? ""} · changes it now` : "for the next one", id) : "") +
     `<small style="color:var(--t3);display:block;margin-top:10px">Drag in the scene to ${t === "pen" ? `draw a ${kind.toLowerCase()}` : `paint ${kind.toLowerCase()}`}.</small>`;
 }
@@ -518,7 +530,7 @@ $("optbody").addEventListener("click", (e) => {
   dr.querySelector(".head b").textContent = v; close(dr);
   if (dr === document.querySelector("#optbody .drawer")) showProc();
 });
-$("optbody").addEventListener("input", slid);
+for (const ev of ["input", "change"]) $("optbody").addEventListener(ev, slid);
 // drawing with the pen: drag in the scene
 let drawing = null, live = null;
 const toScene = (e) => { const svg = $("scene"), pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; const q = pt.matrixTransform(svg.getScreenCTM().inverse()); return [Math.round(q.x), Math.round(q.y)]; };
@@ -648,15 +660,15 @@ addEventListener("pointerdown", (e) => { if (!e.target.closest(".dropdown,.drop"
 
 // ---------- Keys ----------
 addEventListener("keydown", (e) => {
-  if ($("hud").hidden || e.target.type === "range") return;
+  if ($("hud").hidden || e.target.type === "range" || e.target.type === "number") return;
   const k = e.key;
   if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === "s") { e.preventDefault(); save(); return; }
   if (k === "Tab") { e.preventDefault(); toggleMenu(); return; }
   if (!menuOpen) {
     if (k === "Escape") { if (S.picked) pick(null); closeDrops(); }
-    if (S.tool === "brush" && (e.code === "BracketLeft" || e.code === "BracketRight")) {   // [ ] size, Shift+[ ] edge softness
-      const k2 = e.shiftKey ? 2 : 0, words = SETS.brush[k2][1], v = Math.max(0, Math.min(words.length - 1, setting("brush", k2) + (e.code === "BracketRight" ? 1 : -1)));
-      (S.set.brush ||= {})[k2] = v; showProc(); island(`${SETS.brush[k2][0]}: ${words[v]}`); return;
+    if (S.tool === "brush" && (e.code === "BracketLeft" || e.code === "BracketRight")) {   // [ ] size by 1, Shift+[ ] edge hardness by 5
+      const k2 = e.shiftKey ? 2 : 0, [l, , , n] = SETS.brush[k2], v = Math.max(n.min, Math.min(n.max, setting("brush", k2) + (e.code === "BracketRight" ? 1 : -1) * (e.shiftKey ? 5 : 1)));
+      (S.set.brush ||= {})[k2] = v; showProc(); island(`${l}: ${v}${n.unit === "m" ? " m" : n.unit}`); return;
     }
     const t = { v: "select", p: "pen", b: "brush" }[k.toLowerCase()];
     if (t && !e.ctrlKey && !e.metaKey) setTool(t);
