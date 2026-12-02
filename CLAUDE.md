@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+A new session starts with `docs/handoff.md` (where things are and what is next).
+
 Beverly: a standalone, no-code-first 3D game editor for Bevy (Windows). The user is not a programmer; they
 build by direct manipulation in 3D. The design lives in `docs/design.html` (keep it current when plans change).
 
