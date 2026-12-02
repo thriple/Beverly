@@ -10,7 +10,7 @@ use bevy_ecs::{
     world::World,
 };
 use bevy_render::render_resource::*;
-use bevy_shader::Shader;
+use bevy_shader::{Shader, ShaderDefVal};
 use bevy_utils::default;
 
 #[derive(Resource)]
@@ -27,8 +27,9 @@ pub struct MeshletPipelines {
     downsample_depth_second: CachedComputePipelineId,
     downsample_depth_first_shadow_view: CachedComputePipelineId,
     downsample_depth_second_shadow_view: CachedComputePipelineId,
-    visibility_buffer_software_raster: CachedComputePipelineId,
-    visibility_buffer_software_raster_shadow_view: CachedComputePipelineId,
+    /// Tessera: `None` in the 32-bit fallback (it needs 64-bit atomics and subgroups)
+    visibility_buffer_software_raster: Option<CachedComputePipelineId>,
+    visibility_buffer_software_raster_shadow_view: Option<CachedComputePipelineId>,
     visibility_buffer_hardware_raster: CachedRenderPipelineId,
     visibility_buffer_hardware_raster_shadow_view: CachedRenderPipelineId,
     visibility_buffer_hardware_raster_shadow_view_unclipped: CachedRenderPipelineId,
@@ -38,9 +39,6 @@ pub struct MeshletPipelines {
     remap_1d_to_2d_dispatch: Option<CachedComputePipelineId>,
     fill_counts: CachedComputePipelineId,
     pub(crate) meshlet_mesh_material: Handle<Shader>,
-    /// Tessera: the 32-bit fallback's main-view hardware raster (ids and depth bits, with a real depth test), and its
-    /// depth resolve reading the depth bits; only in fallback (`resolve_material_depth` reads the ids in fallback)
-    fallback: Option<[CachedRenderPipelineId; 2]>,
 }
 
 pub fn init_meshlet_pipelines(
@@ -98,6 +96,34 @@ pub fn init_meshlet_pipelines(
         .remap_1d_to_2d_dispatch_bind_group_layout
         .clone();
 
+    // Tessera: in the 32-bit fallback the main view's visibility buffer, depth pyramid and depth resolve are 32-bit,
+    // as a shadow view's: its slots below get the shadow views' layouts and no
+    // `MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT` (the hardware raster is `fragment_fallback`, the software
+    // rasterizer isn't made), so nothing needs 64-bit atomics, `SHADER_INT64` or `SUBGROUP`
+    let (
+        clear_visibility_buffer_bind_group_layout,
+        downsample_depth_layout,
+        visibility_buffer_raster_layout,
+        resolve_depth_layout,
+    ) = if fallback.0 {
+        (
+            clear_visibility_buffer_shadow_view_bind_group_layout.clone(),
+            downsample_depth_shadow_view_layout.clone(),
+            visibility_buffer_raster_shadow_view_layout.clone(),
+            resolve_depth_shadow_view_layout.clone(),
+        )
+    } else {
+        (
+            clear_visibility_buffer_bind_group_layout,
+            downsample_depth_layout,
+            visibility_buffer_raster_layout,
+            resolve_depth_layout,
+        )
+    };
+    let output = || {
+        (!fallback.0).then(|| ShaderDefVal::from("MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT"))
+    };
+
     let downsample_depth_shader = downsample_shaders.depth.clone();
     let vertex_state = fullscreen_shader.to_vertex_state();
     let fill_counts_layout = resource_manager.fill_counts_bind_group_layout.clone();
@@ -120,66 +146,46 @@ pub fn init_meshlet_pipelines(
     let remap_1d_to_2d_dispatch =
         load_embedded_asset!(asset_server.as_ref(), "remap_1d_to_2d_dispatch.wesl");
     let fill_counts = load_embedded_asset!(asset_server.as_ref(), "fill_counts.wesl");
-    let fallback_pipelines = fallback.0.then(|| {
+    let fallback_raster = fallback.0.then(|| {
         let defs = || {
             vec![
                 "MESHLET_VISIBILITY_BUFFER_RASTER_PASS".into(),
                 "MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into(),
+                "MESHLET_FALLBACK".into(),
             ]
         };
-        [
-            pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
-                label: Some("meshlet_visibility_buffer_hardware_raster_fallback_pipeline".into()),
-                layout: vec![visibility_buffer_raster_layout.clone()],
-                immediate_size: 4,
-                vertex: VertexState {
-                    shader: visibility_buffer_hardware_raster.clone(),
-                    shader_defs: defs(),
-                    ..default()
-                },
-                depth_stencil: Some(DepthStencilState {
-                    format: TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(CompareFunction::Greater),
-                    stencil: StencilState::default(),
-                    bias: DepthBiasState::default(),
-                }),
-                fragment: Some(FragmentState {
-                    shader: visibility_buffer_hardware_raster.clone(),
-                    shader_defs: [defs(), vec!["MESHLET_FALLBACK".into()]].concat(),
-                    entry_point: Some("fragment_fallback".into()),
-                    targets: vec![
-                        Some(ColorTargetState {
-                            format: TextureFormat::R32Uint,
-                            blend: None,
-                            write_mask: ColorWrites::ALL,
-                        });
-                        2
-                    ],
-                    constants: vec![],
-                }),
+        pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("meshlet_visibility_buffer_hardware_raster_fallback_pipeline".into()),
+            layout: vec![visibility_buffer_raster_layout.clone()],
+            immediate_size: 4,
+            vertex: VertexState {
+                shader: visibility_buffer_hardware_raster.clone(),
+                shader_defs: defs(),
                 ..default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::Greater),
+                stencil: StencilState::default(),
+                bias: DepthBiasState::default(),
             }),
-            // the main view's depth, from its depth bits (R32Uint, as a shadow view's)
-            pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
-                label: Some("meshlet_resolve_depth_fallback_pipeline".into()),
-                layout: vec![resolve_depth_shadow_view_layout.clone()],
-                vertex: vertex_state.clone(),
-                depth_stencil: Some(DepthStencilState {
-                    format: CORE_3D_DEPTH_FORMAT,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(CompareFunction::Always),
-                    stencil: StencilState::default(),
-                    bias: DepthBiasState::default(),
-                }),
-                fragment: Some(FragmentState {
-                    shader: resolve_render_targets.clone(),
-                    entry_point: Some("resolve_depth".into()),
-                    ..default()
-                }),
-                ..default()
+            fragment: Some(FragmentState {
+                shader: visibility_buffer_hardware_raster.clone(),
+                shader_defs: defs(),
+                entry_point: Some("fragment_fallback".into()),
+                targets: vec![
+                    Some(ColorTargetState {
+                        format: TextureFormat::R32Uint,
+                        blend: None,
+                        write_mask: ColorWrites::ALL,
+                    });
+                    2
+                ],
+                constants: vec![],
             }),
-        ]
+            ..default()
+        })
     });
     let meshlet_mesh_material =
         load_embedded_asset!(asset_server.as_ref(), "meshlet_mesh_material.wesl");
@@ -190,7 +196,7 @@ pub fn init_meshlet_pipelines(
             layout: vec![clear_visibility_buffer_bind_group_layout],
             immediate_size: 8,
             shader: clear_visibility_buffer.clone(),
-            shader_defs: vec!["MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into()],
+            shader_defs: output().into_iter().collect(),
             ..default()
         }),
 
@@ -287,10 +293,7 @@ pub fn init_meshlet_pipelines(
             layout: vec![downsample_depth_layout.clone()],
             immediate_size: 4,
             shader: downsample_depth_shader.clone(),
-            shader_defs: vec![
-                "MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into(),
-                "MESHLET".into(),
-            ],
+            shader_defs: output().into_iter().chain(["MESHLET".into()]).collect(),
             entry_point: Some("downsample_depth_first".into()),
             ..default()
         }),
@@ -300,10 +303,7 @@ pub fn init_meshlet_pipelines(
             layout: vec![downsample_depth_layout.clone()],
             immediate_size: 4,
             shader: downsample_depth_shader.clone(),
-            shader_defs: vec![
-                "MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into(),
-                "MESHLET".into(),
-            ],
+            shader_defs: output().into_iter().chain(["MESHLET".into()]).collect(),
             entry_point: Some("downsample_depth_second".into()),
             ..default()
         }),
@@ -333,76 +333,82 @@ pub fn init_meshlet_pipelines(
             },
         ),
 
-        visibility_buffer_software_raster: pipeline_cache.queue_compute_pipeline(
-            ComputePipelineDescriptor {
-                label: Some("meshlet_visibility_buffer_software_raster_pipeline".into()),
-                layout: vec![visibility_buffer_raster_layout.clone()],
-                immediate_size: 0,
-                shader: visibility_buffer_software_raster.clone(),
-                shader_defs: vec![
-                    "MESHLET_VISIBILITY_BUFFER_RASTER_PASS".into(),
-                    "MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into(),
-                    if remap_1d_to_2d_dispatch_layout.is_some() {
-                        "MESHLET_2D_DISPATCH"
-                    } else {
-                        ""
-                    }
-                    .into(),
-                ],
-                ..default()
-            },
-        ),
-
-        visibility_buffer_software_raster_shadow_view: pipeline_cache.queue_compute_pipeline(
-            ComputePipelineDescriptor {
-                label: Some(
-                    "meshlet_visibility_buffer_software_raster_shadow_view_pipeline".into(),
-                ),
-                layout: vec![visibility_buffer_raster_shadow_view_layout.clone()],
-                immediate_size: 0,
-                shader: visibility_buffer_software_raster,
-                shader_defs: vec![
-                    "MESHLET_VISIBILITY_BUFFER_RASTER_PASS".into(),
-                    if remap_1d_to_2d_dispatch_layout.is_some() {
-                        "MESHLET_2D_DISPATCH"
-                    } else {
-                        ""
-                    }
-                    .into(),
-                ],
-                ..default()
-            },
-        ),
-
-        visibility_buffer_hardware_raster: pipeline_cache.queue_render_pipeline(
-            RenderPipelineDescriptor {
-                label: Some("meshlet_visibility_buffer_hardware_raster_pipeline".into()),
-                layout: vec![visibility_buffer_raster_layout.clone()],
-                immediate_size: 4,
-                vertex: VertexState {
-                    shader: visibility_buffer_hardware_raster.clone(),
+        visibility_buffer_software_raster: (!fallback.0).then(|| {
+            pipeline_cache.queue_compute_pipeline(
+                ComputePipelineDescriptor {
+                    label: Some("meshlet_visibility_buffer_software_raster_pipeline".into()),
+                    layout: vec![visibility_buffer_raster_layout.clone()],
+                    immediate_size: 0,
+                    shader: visibility_buffer_software_raster.clone(),
                     shader_defs: vec![
                         "MESHLET_VISIBILITY_BUFFER_RASTER_PASS".into(),
                         "MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into(),
+                        if remap_1d_to_2d_dispatch_layout.is_some() {
+                            "MESHLET_2D_DISPATCH"
+                        } else {
+                            ""
+                        }
+                        .into(),
                     ],
                     ..default()
                 },
-                fragment: Some(FragmentState {
-                    shader: visibility_buffer_hardware_raster.clone(),
+            )
+        }),
+
+        visibility_buffer_software_raster_shadow_view: (!fallback.0).then(|| {
+            pipeline_cache.queue_compute_pipeline(
+                ComputePipelineDescriptor {
+                    label: Some(
+                        "meshlet_visibility_buffer_software_raster_shadow_view_pipeline".into(),
+                    ),
+                    layout: vec![visibility_buffer_raster_shadow_view_layout.clone()],
+                    immediate_size: 0,
+                    shader: visibility_buffer_software_raster,
                     shader_defs: vec![
                         "MESHLET_VISIBILITY_BUFFER_RASTER_PASS".into(),
-                        "MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into(),
+                        if remap_1d_to_2d_dispatch_layout.is_some() {
+                            "MESHLET_2D_DISPATCH"
+                        } else {
+                            ""
+                        }
+                        .into(),
                     ],
-                    targets: vec![Some(ColorTargetState {
-                        format: TextureFormat::R8Uint,
-                        blend: None,
-                        write_mask: ColorWrites::empty(),
-                    })],
                     ..default()
-                }),
-                ..default()
-            },
-        ),
+                },
+            )
+        }),
+
+        visibility_buffer_hardware_raster: fallback_raster.unwrap_or_else(|| {
+            pipeline_cache.queue_render_pipeline(
+                RenderPipelineDescriptor {
+                    label: Some("meshlet_visibility_buffer_hardware_raster_pipeline".into()),
+                    layout: vec![visibility_buffer_raster_layout.clone()],
+                    immediate_size: 4,
+                    vertex: VertexState {
+                        shader: visibility_buffer_hardware_raster.clone(),
+                        shader_defs: vec![
+                            "MESHLET_VISIBILITY_BUFFER_RASTER_PASS".into(),
+                            "MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into(),
+                        ],
+                        ..default()
+                    },
+                    fragment: Some(FragmentState {
+                        shader: visibility_buffer_hardware_raster.clone(),
+                        shader_defs: vec![
+                            "MESHLET_VISIBILITY_BUFFER_RASTER_PASS".into(),
+                            "MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into(),
+                        ],
+                        targets: vec![Some(ColorTargetState {
+                            format: TextureFormat::R8Uint,
+                            blend: None,
+                            write_mask: ColorWrites::empty(),
+                        })],
+                        ..default()
+                    }),
+                    ..default()
+                },
+            )
+        }),
 
         visibility_buffer_hardware_raster_shadow_view: pipeline_cache.queue_render_pipeline(
             RenderPipelineDescriptor {
@@ -474,7 +480,7 @@ pub fn init_meshlet_pipelines(
             }),
             fragment: Some(FragmentState {
                 shader: resolve_render_targets.clone(),
-                shader_defs: vec!["MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into()],
+                shader_defs: output().into_iter().collect(),
                 entry_point: Some("resolve_depth".into()),
                 ..default()
             }),
@@ -556,21 +562,10 @@ pub fn init_meshlet_pipelines(
         }),
 
         meshlet_mesh_material,
-        fallback: fallback_pipelines,
     });
 }
 
 impl MeshletPipelines {
-    /// Tessera: the fallback's main-view hardware raster and depth resolve pipelines, when in fallback and compiled.
-    pub fn fallback(world: &World) -> Option<[&RenderPipeline; 2]> {
-        let pipeline_cache = world.get_resource::<PipelineCache>()?;
-        let [raster, depth] = world.get_resource::<Self>()?.fallback?;
-        Some([
-            pipeline_cache.get_render_pipeline(raster)?,
-            pipeline_cache.get_render_pipeline(depth)?,
-        ])
-    }
-
     pub fn get(
         world: &World,
     ) -> Option<(
@@ -586,8 +581,8 @@ impl MeshletPipelines {
         &ComputePipeline,
         &ComputePipeline,
         &ComputePipeline,
-        &ComputePipeline,
-        &ComputePipeline,
+        Option<&ComputePipeline>,
+        Option<&ComputePipeline>,
         &RenderPipeline,
         &RenderPipeline,
         &RenderPipeline,
@@ -612,9 +607,15 @@ impl MeshletPipelines {
             pipeline_cache.get_compute_pipeline(pipeline.downsample_depth_second)?,
             pipeline_cache.get_compute_pipeline(pipeline.downsample_depth_first_shadow_view)?,
             pipeline_cache.get_compute_pipeline(pipeline.downsample_depth_second_shadow_view)?,
-            pipeline_cache.get_compute_pipeline(pipeline.visibility_buffer_software_raster)?,
-            pipeline_cache
-                .get_compute_pipeline(pipeline.visibility_buffer_software_raster_shadow_view)?,
+            // Tessera: none in the 32-bit fallback
+            match pipeline.visibility_buffer_software_raster {
+                Some(id) => Some(pipeline_cache.get_compute_pipeline(id)?),
+                None => None,
+            },
+            match pipeline.visibility_buffer_software_raster_shadow_view {
+                Some(id) => Some(pipeline_cache.get_compute_pipeline(id)?),
+                None => None,
+            },
             pipeline_cache.get_render_pipeline(pipeline.visibility_buffer_hardware_raster)?,
             pipeline_cache
                 .get_render_pipeline(pipeline.visibility_buffer_hardware_raster_shadow_view)?,

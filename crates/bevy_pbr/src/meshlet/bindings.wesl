@@ -198,9 +198,10 @@ var<immediate> constants: Constants;
 @group(0) @binding(5) var<storage, read> meshlet_previous_raster_counts: array<u32>;
 @group(0) @binding(6) var<storage, read> meshlet_software_raster_cluster_count: u32;
 }
-@if(MESHLET_VISIBILITY_BUFFER_RASTER_PASS && MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT)
+// Tessera: 32-bit in the fallback (`MESHLET_FALLBACK`), where the main view draws into other targets
+@if(MESHLET_VISIBILITY_BUFFER_RASTER_PASS && MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT && !MESHLET_FALLBACK)
 @group(0) @binding(7) var meshlet_visibility_buffer: texture_storage_2d<r64uint, atomic>;
-@if(MESHLET_VISIBILITY_BUFFER_RASTER_PASS && !MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT)
+@if(MESHLET_VISIBILITY_BUFFER_RASTER_PASS && (!MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT || MESHLET_FALLBACK))
 @group(0) @binding(7) var meshlet_visibility_buffer: texture_storage_2d<r32uint, atomic>;
 @if(MESHLET_VISIBILITY_BUFFER_RASTER_PASS)
 @group(0) @binding(8) var<uniform> view: View;

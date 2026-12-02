@@ -32,6 +32,8 @@ struct Shot {
     saved: Option<bool>,
     /// `grid`: count background pixels inside the drawn square
     check_holes: bool,
+    /// `draw`: fail when nothing was drawn (a meshlet pipeline that failed to build only logs an error)
+    check_drawn: bool,
     /// `tiling`: the two cameras' images (meshlet, ordinary mesh), captured and compared instead of the window
     targets: Vec<Handle<Image>>,
     captured: Vec<Option<image::RgbImage>>,
@@ -163,13 +165,20 @@ fn checker_with_mips(size: u32, cell: u32) -> Image {
 fn main() -> AppExit {
     let path = PathBuf::from(std::env::args().nth(1).unwrap_or("test-output/tessera/test-mesh.png".into()));
     let case = std::env::args().nth(2).unwrap_or_default();
-    // a third argument `fallback` draws with Tessera's 32-bit fallback (so far: every cluster rasterized in hardware)
+    // a third argument `fallback` draws with Tessera's 32-bit fallback, on a device without 64-bit atomics,
+    // `SHADER_INT64` or subgroups
     let fallback = std::env::args().nth(3).as_deref() == Some("fallback");
     let mut app = App::new();
     let mut render = beverly::gpu::render_plugin(&mut app);
-    if case == "device" {
+    if case == "device" || fallback {
         if let bevy::render::settings::RenderCreation::Automatic(settings) = &mut render.render_creation {
-            settings.disabled_features = Some(bevy::render::settings::WgpuFeatures::TEXTURE_INT64_ATOMIC);
+            use bevy::render::settings::WgpuFeatures;
+            // in fallback, a device without what only the full path needs: anything that still uses it fails validation
+            settings.disabled_features = Some(if fallback {
+                WgpuFeatures::TEXTURE_INT64_ATOMIC | WgpuFeatures::SHADER_INT64 | WgpuFeatures::SUBGROUP
+            } else {
+                WgpuFeatures::TEXTURE_INT64_ATOMIC
+            });
         }
     }
     let caps = app.world().resource::<GpuCaps>().clone();
@@ -186,7 +195,7 @@ fn main() -> AppExit {
         }),
         MeshletPlugin { cluster_buffer_slots: 1 << 16, supported: caps.virtual_geometry() && case != "unsupported", fallback },
     ))
-    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid", targets: vec![], captured: vec![] });
+    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid", check_drawn: case == "draw", targets: vec![], captured: vec![] });
     if case == "tiling" || case == "colors" || case == "uv1" {
         app.insert_resource(Comparing { colors: case == "colors", uv1: case == "uv1" }).add_systems(Startup, tiling_scene);
     } else {
@@ -246,7 +255,7 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
     }
     if shot.frame == SETTLE_FRAMES && shot.targets.is_empty() {
         let path = shot.path.clone();
-        let check_holes = shot.check_holes;
+        let (check_holes, check_drawn) = (shot.check_holes, shot.check_drawn);
         commands.spawn(Screenshot::primary_window()).observe(move |ev: On<ScreenshotCaptured>, mut shot: ResMut<Shot>| {
             let Some(rgb) = ev.image.clone().try_into_dynamic().ok().map(|i| i.to_rgb8()) else {
                 println!("screenshot {}: failed", path.display());
@@ -259,6 +268,11 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
                 let holes = holes_inside(&rgb);
                 println!("grid holes: {holes:?}");
                 ok &= holes == Some(0);
+            }
+            if check_drawn {
+                let drawn = holes_inside(&rgb).is_some();
+                println!("drawn: {drawn}");
+                ok &= drawn;
             }
             shot.saved = Some(ok);
         });

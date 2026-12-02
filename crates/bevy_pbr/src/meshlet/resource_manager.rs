@@ -795,7 +795,8 @@ pub fn prepare_meshlet_per_frame_resources(
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
-                format: if not_shadow_view {
+                // Tessera: 32-bit in the fallback, where the main view draws into `fallback_targets` instead
+                format: if not_shadow_view && !fallback.0 {
                     TextureFormat::R64Uint
                 } else {
                     TextureFormat::R32Uint
@@ -1008,9 +1009,14 @@ pub fn prepare_meshlet_view_bind_groups(
             continue;
         }
 
+        // Tessera: in the 32-bit fallback the main view's depth and ids are read from its own targets, the depth as
+        // the shadow views read theirs
+        let fallback = view_resources.fallback_targets.as_ref();
+        let wide = view_resources.not_shadow_view && fallback.is_none();
+
         let clear_visibility_buffer = render_device.create_bind_group(
             "meshlet_clear_visibility_buffer_bind_group",
-            &pipeline_cache.get_bind_group_layout(if view_resources.not_shadow_view {
+            &pipeline_cache.get_bind_group_layout(if wide {
                 &resource_manager.clear_visibility_buffer_bind_group_layout
             } else {
                 &resource_manager.clear_visibility_buffer_shadow_view_bind_group_layout
@@ -1263,10 +1269,6 @@ pub fn prepare_meshlet_view_bind_groups(
             )),
         );
 
-        // Tessera: in the 32-bit fallback the main view's depth and ids are read from its own targets, the depth as
-        // the shadow views read theirs
-        let fallback = view_resources.fallback_targets.as_ref();
-        let wide = view_resources.not_shadow_view && fallback.is_none();
         let depth_source =
             fallback.map_or(&view_resources.visibility_buffer.default_view, |targets| {
                 &targets.depth_bits.default_view
@@ -1289,7 +1291,7 @@ pub fn prepare_meshlet_view_bind_groups(
 
         let visibility_buffer_raster = render_device.create_bind_group(
             "meshlet_visibility_raster_buffer_bind_group",
-            &pipeline_cache.get_bind_group_layout(if view_resources.not_shadow_view {
+            &pipeline_cache.get_bind_group_layout(if wide {
                 &resource_manager.visibility_buffer_raster_bind_group_layout
             } else {
                 &resource_manager.visibility_buffer_raster_shadow_view_bind_group_layout

@@ -83,22 +83,12 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
    - Texture tiling (the UV transform applied to the UVs *and* the analytic derivatives in `visibility_buffer_resolve.wesl`).
    - Vertex colours and a second UV set in the asset format (bump the version).
    - If GPU-testable here: a screenshot test against the normal renderer.
-7. 🔶 **The 32-bit fallback.** Split into four parts (the last one was bigger than planned):
-   - Part 1, done 2026-11-29: the mode, its features, every cluster to the hardware rasterizer.
-   - Part 2, done 2026-11-30: the main view's hardware raster into 32-bit targets with a real depth test
-     (`fallback_targets`).
-   - Part 3, done 2026-12-01: the depth pyramid, the depth and material-depth resolves and the material passes
-     read those targets; the temporary bridge is gone.
-   - **Left, part 4:** nothing 64-bit or subgroup-based is created in fallback, so a card without those features
-     really runs it:
-     - don't queue or dispatch the software raster pipelines (both use `subgroupAny`, and the main view's uses R64
-       atomics);
-     - give the main view no R64 visibility buffer and skip its clear;
-     - give the main-view raster and resolve-depth layouts 32-bit entries (or skip them) in fallback.
-     - **Test:** a check that the fallback creates no pipeline, layout or texture needing
-       `TEXTURE_INT64_ATOMIC`, `SHADER_INT64` or `SUBGROUP`. For example, `vg-render ... fallback` could ask wgpu
-       for a device with only `fallback_wgpu_features()`, if that works on lavapipe.
-     - Then main can pass `fallback: !caps.virtual_geometry()` (*Wiring main needs*).
+7. ✅ **The 32-bit fallback.** (2026-11-29 to 2026-12-02, in four parts)
+   - Part 1, 2026-11-29: the mode, its features, every cluster to the hardware rasterizer.
+   - Part 2, 2026-11-30: the main view's hardware raster into 32-bit targets with a real depth test.
+   - Part 3, 2026-12-01: everything that reads the picture reads those targets.
+   - Part 4, 2026-12-02: nothing 64-bit or subgroup-based is created in fallback; `vg-render ... fallback` runs on a
+     device without them.
    - A hardware-only raster path that writes `cluster << 7 | triangle` into an R32Uint target with a normal depth test. It needs no 64-bit atomics, `SHADER_INT64` or `SUBGROUP`.
    - Chosen by `GpuCaps`, and it keeps the DAG LOD and the culling.
    - Test it on lavapipe even if the full path can't run there.
@@ -146,13 +136,16 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
   `tessera::bake::load(bytes)` (the `MeshletMesh`) and `tessera::bake::proxy_mesh(bytes)` (the coarsest level as
   an ordinary mesh, for `realtime-gi` and `backdrops`). A `BakeError::Format` or `Bytes` error on reading means the
   entry is from another version: bake again.
-- **The 32-bit fallback (job 7, not finished):** `MeshletPlugin { .., fallback }` and
+- **The 32-bit fallback (job 7, done 2026-12-02):** `MeshletPlugin { .., fallback }` and
   `GpuCaps::virtual_geometry_fallback()` (added to `editor/src/gpu.rs` on this branch, with
-  `VIRTUAL_GEOMETRY_FALLBACK`; main takes it when merging). When the fallback is finished, the editor should pass
+  `VIRTUAL_GEOMETRY_FALLBACK`; main takes it when merging). The editor and player should pass
   `supported: caps.virtual_geometry() || caps.virtual_geometry_fallback(), fallback: !caps.virtual_geometry()`.
-  **Until then keep `fallback: false`:** the fallback draws correctly since 2026-12-01, but it still creates the
-  64-bit and subgroup pipelines and textures it no longer uses (job 7 part 4), so a card without those features
-  would fail at them.
+  - `caps.virtual_geometry()` also asks for Vulkan or Metal. `virtual_geometry_fallback()` asks only for the
+    features, so a DirectX 12 card without 64-bit atomics would take the fallback. Bevy's meshlet code was only
+    ever tested on Vulkan and Metal, so check the fallback on the user's machine with DirectX 12 before relying on
+    it there.
+  - The fallback costs more than the full path: every cluster goes through the hardware rasterizer, so many tiny
+    triangles are slower, and each main view has three more full-screen 32-bit targets.
 - **Known limit, camera viewports (job 6):** the meshlet passes size their depth targets to a camera's viewport but
   draw into the whole render target, so a camera with a `viewport` smaller than its target fails wgpu validation
   ("attachments have differing sizes") in `meshlet_main_opaque_pass`. Beverly's cameras don't use viewports today;
@@ -173,6 +166,39 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
 Bevy's meshlet path: `vg-render` saves a lit, shadowed picture of the test mesh. Slowly, so it is a correctness check,
 not a speed one.
+
+### 2026-12-02 (Guam): job 7, the 32-bit fallback, part 4 of 4 ✅ (job 7 done)
+- **Merge:** main's vehicle work (drive a vehicle, fittings, exhaust smoke), no conflicts. Nothing Tessera uses
+  changed.
+- **Part 4 (this run):** in fallback nothing needs `TEXTURE_INT64_ATOMIC`, `SHADER_INT64` or `SUBGROUP`:
+  - The main view's pipeline slots hold 32-bit pipelines in fallback, so the render node barely branches. That
+    covers its clear, its depth-pyramid downsample, its depth resolve (all with the shadow views' layouts and without
+    `MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT`) and its hardware raster (`fragment_fallback`).
+    `resolve_material_depth` already did this since part 3. Last night's separate fallback resolve pipeline is gone.
+  - The software raster pipelines are `Option`s, `None` in fallback, and their dispatch is skipped.
+  - The main view's visibility buffer is R32Uint in fallback. It stays only because the raster layout binds it; it
+    is no longer cleared each frame.
+  - Shaders: `bindings.wesl` binds the 32-bit buffer under `MESHLET_FALLBACK`, and Bevy's 64-bit `fragment` in the
+    hardware raster shader is left out under it.
+- **The test:** `vg-render ... fallback` now asks wgpu for a device with those three features turned off
+  (`disabled_features`, as the `device` case does), so anything in fallback that still used them would fail
+  validation.
+  - `draw fallback` and `grid fallback` run there and match the full path pixel for pixel; `grid fallback` has 0
+    holes.
+  - **The test catches a regression:** with the software rasterizer put back in fallback (temporarily), wgpu
+    refused its shader on that device. That logs an error but only leaves the meshlet pass undrawn, so `draw` used
+    to pass anyway. `draw` now fails when nothing was drawn ("drawn: false"), and `grid` already did ("holes:
+    None"). Both exited 1, and the shader was put back before the checks.
+- **Checks:**
+  - `vg-render`: draw (drawn), grid (0 holes), tiling (0.77), colors (0.05), uv1 (0.44), unsupported, msaa,
+    device, and `draw`, `grid`, `tiling`, `colors`, `uv1` with `fallback` (the same numbers), all exit 0
+  - feature off: `cargo build` ✅, `cargo test` ✅ (123; main added tests)
+  - `--features tessera`: `cargo build` ✅, `cargo test` ✅ (123)
+  - tessera crate tests ✅ (11)
+  - `tools/run-tests.sh` ✅ (all 29; main added projects)
+- **Only the user's machine can show:** a real card without 64-bit atomics. The RTX card has them, so it takes the
+  full path. Forcing the fallback there (passing `fallback: true`, or `vg-render ... fallback`) would check it on
+  real hardware, and on DirectX 12.
 
 ### 2026-12-01 (Guam): job 7, the 32-bit fallback, part 3 of 4 🔶
 - **Merge:** nothing new on main.

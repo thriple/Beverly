@@ -53,6 +53,7 @@ fn vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_index) v
     );
 }
 
+@if(!MESHLET_FALLBACK) // Tessera: the 32-bit fallback uses `fragment_fallback`
 @fragment
 fn fragment(vertex_output: VertexOutput) {
     let depth = bitcast<u32>(vertex_output.position.z);
