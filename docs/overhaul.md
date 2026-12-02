@@ -96,6 +96,13 @@ counts laps (3 by default) and a WINNER overlay.
 
 The general HUD, screens, triggers and counters stay in the roadmap and take the race pieces over when they come.
 
+**Done means the user made it (user, 2026-12-02):** every piece above is something the user places and sets in
+Beverly (from the Tab menu, with settings beside it and noodles between them), never game code written for this
+game. The track game is finished when the user builds it in Beverly from a new project, exports it with File >
+Export, and plays the exported game: START, countdown, three laps, WINNER. Its check is a test project
+(`tests/track`) built only through Beverly's own actions (the MCP server), played by the scripted test to the WINNER
+overlay, and exported.
+
 ## What the MCP server gets
 
 - **Modes:** named actions `mode.set` and `mode.add`.

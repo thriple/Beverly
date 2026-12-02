@@ -892,7 +892,7 @@
    ],
    "what": "What makes the track a game: a welcome screen in the middle of the game window with START, a 3-2-1 countdown before the vehicle can move, a finish line (a zone across the road) that counts laps (a setting, 3 by default) with a lap readout, and a WINNER overlay when the last lap is done; wired with noodles.",
    "chunks": [],
-   "note": "Asked for by the user 2026-12-02 for the track game. Built on zones' enter events and wires; the general HUD, screens, triggers and counters (hud, screens, triggers, flow, variables) come later and take these over.",
+   "note": "Asked for by the user 2026-12-02 for the track game. Built on zones' enter events and wires; the general HUD, screens, triggers and counters (hud, screens, triggers, flow, variables) come later and take these over. Done means the user builds it from a new project in Beverly (placed parts, settings and noodles, no code for this game), exports it with File > Export and plays it to WINNER; checked by tests/track, built only through the MCP server and played to WINNER by the scripted test.",
    "order": 47,
    "first_game": true,
    "stage": "The track game"
