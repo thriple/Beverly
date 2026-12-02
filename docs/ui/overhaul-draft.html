@@ -69,13 +69,24 @@ kbd{font:500 12px var(--mono);background:var(--field);border:1px solid rgba(255,
 .tool:hover{background:var(--sel)}
 .tool[aria-pressed=true]{background:var(--mode);color:var(--ink)}
 .tool[aria-pressed=true] kbd{background:rgba(0,0,0,.15);color:var(--ink)}
-#options{left:90px;top:84px;width:250px;height:250px;resize:both;min-width:200px;min-height:150px;max-width:480px}
+#options{left:90px;top:84px;width:270px;max-height:calc(100vh - 110px);resize:both;min-width:220px;min-height:150px;max-width:480px}
 #options .body{padding:2px 14px 14px;display:grid;gap:12px;align-content:start;overflow:auto}
 #options h3{margin:0;font:700 15px var(--sans)}
 #options h3 span{color:var(--t3);font-weight:400}
-.seg{display:flex;flex-wrap:wrap;gap:4px}
-.seg button{border:0;background:var(--field);border-radius:8px;padding:6px 10px;font-size:13px}
-.seg button[aria-pressed=true]{background:var(--mode);color:var(--ink);font-weight:700}
+.drawer{background:var(--field);border-radius:10px}
+.drawer .head{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;border:0;background:none;padding:8px 10px;font-size:13px;color:var(--t2)}
+.drawer .head b{color:var(--t1);margin-left:auto}
+.drawer .head::after{content:"▾";color:var(--t3);transition:transform .2s}
+.drawer.open .head::after{transform:rotate(180deg)}
+.drawer .wrap{display:grid;grid-template-rows:0fr;transition:grid-template-rows .25s cubic-bezier(.3,1.2,.5,1)}
+.drawer.open .wrap{grid-template-rows:1fr}
+.drawer .list{overflow:hidden;display:grid;gap:2px;padding:0 6px}
+.drawer.open .list{padding-bottom:6px}
+.drawer .list button{border:0;background:none;text-align:left;padding:7px 8px;border-radius:7px;font-size:13px}
+.drawer .list button:hover{background:var(--sel)}
+.drawer .list button[aria-pressed=true]{background:var(--mode);color:var(--ink);font-weight:700}
+.sec{margin:4px 0 0;padding-top:12px;border-top:1px solid rgba(255,255,255,.1);font:700 14px var(--sans);display:flex;justify-content:space-between;gap:8px}
+.sec span{color:var(--t3);font-weight:400;font-size:12px;text-align:right}
 /* the selected thing: its label, sockets and noodles; settings beside it */
 .tag{position:absolute;transform:translate(-50%,calc(-100% - 10px));padding:5px 10px;border:0;border-radius:9px;font-size:13px;white-space:nowrap;pointer-events:none;animation:pop .2s cubic-bezier(.3,1.5,.5,1)}
 .tag::after{content:"";position:absolute;left:50%;bottom:-5px;width:10px;height:10px;background:inherit;transform:translateX(-50%) rotate(45deg);border-radius:2px}
@@ -255,8 +266,54 @@ const SETS = {
   clouds: [["Cover", ["Few", "Some", "Many", "Overcast"], 1], ["Height", ["Low", "Middle", "High"], 1], ["Wind", ["Still", "Breeze", "Gale"], 1]],
   terrain: [["Hills", ["Gentle", "Rolling", "Steep"], 1], ["Detail", ["Driving", "Walking"], 0]],
   any: [["Size", ["Small", "Medium", "Large"], 1], ["Colour", ["Cool", "Plain", "Warm"], 1]],
+  // what the pen draws: the curve is the description, these make the thing along it
+  Road: [["Lanes", ["One", "Two", "Four"], 1], ["Markings", ["None", "Centre line", "Dashed"], 2], ["Kerbs", ["None", "Low", "High"], 0], ["Over bumps", ["Hugs the ground", "Smooths them", "Bridges gaps"], 1]],
+  Path: [["Surface", ["Dirt", "Gravel", "Stone"], 0], ["Edges", ["Soft", "Hard"], 0], ["Wander", ["Straight", "Some", "Lots"], 1]],
+  Fence: [["Post spacing", ["Close", "Normal", "Wide"], 1], ["Height", ["Low", "Waist", "Tall"], 1], ["Rails", ["One", "Two", "Three"], 1], ["Lean", ["None", "Some", "Lots"], 0]],
+  "Row of trees": [["Spacing", ["Close", "Normal", "Wide"], 1], ["Size", ["Small", "Medium", "Big"], 1], ["Variety", ["Same", "Mixed", "Wild"], 1]],
+  River: [["Flow", ["Still", "Gentle", "Fast"], 1], ["Banks", ["Grassy", "Sandy", "Rocky"], 1]],
+  // what the brush paints
+  Grass: [["Height", ["Short", "Medium", "Tall"], 1], ["Density", ["Sparse", "Even", "Lush"], 1], ["Flowers", ["None", "Some", "Lots"], 0]],
+  Raise: [["Shape", ["Round", "Plateau", "Peak"], 0], ["Falloff", ["Soft", "Hard"], 0]],
+  Mud: [["Wetness", ["Damp", "Wet", "Puddles"], 1], ["Tyre tracks", ["Keep", "Fade"], 0]],
 };
-const setting = (id, k) => S.set[id]?.[k] ?? (SETS[id] || SETS.any)[k][2];
+// Settings live per thing; "def:Fence" holds the settings the next fence starts with.
+const kindOf = (id) => id.startsWith("stroke") ? S.strokes[+id.slice(6)]?.kind : id.startsWith("def:") ? id.slice(4) : id;
+const setsFor = (id) => SETS[kindOf(id)] || SETS.any;
+const setting = (id, k) => S.set[id]?.[k] ?? setsFor(id)[k][2];
+
+// ---------- Pen strokes: a curve, and what is made along it ----------
+const WIDTHS = ["Narrow", "Medium", "Wide"];
+const smooth = (P) => P.length < 3 ? `M${P.map((p) => p.join(" ")).join("L")}` :
+  `M${P[0][0]} ${P[0][1]}` + P.slice(1, -1).map((p, i) => `Q${p[0]} ${p[1]} ${(p[0] + P[i + 2][0]) / 2} ${(p[1] + P[i + 2][1]) / 2}`).join("") + `L${P.at(-1)[0]} ${P.at(-1)[1]}`;
+function along(P, step) {                                      // points every `step` along the curve
+  const out = [P[0]]; let left = step;
+  for (let i = 1; i < P.length; i++) {
+    let [ax, ay] = P[i - 1]; const [bx, by] = P[i]; let seg = Math.hypot(bx - ax, by - ay);
+    while (seg >= left) { const t = left / seg; ax += (bx - ax) * t; ay += (by - ay) * t; out.push([ax, ay]); seg -= left; left = step; }
+    left -= seg;
+  }
+  return out;
+}
+function strokeArt(st, id) {
+  const v = (k) => setting(id, k), W = [16, 30, 52][st.w], d = smooth(st.pts), line = (dd, c, w, extra = "") => `<path d="${dd}" stroke="${c}" stroke-width="${w}" fill="none" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
+  if (st.kind === "Road") { const w = W * [.7, 1, 1.7][v(0)];
+    return (v(2) ? line(d, "#d9d6cf", w + [0, 8, 14][v(2)]) : "") + line(d, "#3a3a40", w) + (v(1) ? line(d, "#f3f3f1", 3, v(1) === 2 ? `stroke-dasharray="18 14"` : "") : ""); }
+  if (st.kind === "Path") { const a = [0, 6, 14][v(2)], P = st.pts.map(([x, y], i) => [x + Math.sin(i * 1.7) * a, y + Math.cos(i * 1.3) * a]), dd = smooth(P), c = ["#b08a5a", "#a8a29a", "#8d8d93"][v(0)];
+    return (v(1) ? "" : line(dd, c, W * .6 + 10, `opacity=".35"`)) + line(dd, c, W * .6); }
+  if (st.kind === "Fence") { const h = [14, 26, 40][v(1)], lean = [0, 4, 10][v(3)], posts = along(st.pts, [30, 55, 90][v(0)]);
+    return posts.map(([x, y], i) => line(`M${x} ${y}L${x + lean * Math.sin(i * 2.1)} ${y - h}`, "#7a5a3c", 5)).join("") +
+      Array.from({ length: v(2) + 1 }, (_, r) => line(smooth(posts.map(([x, y], i) => [x + lean * Math.sin(i * 2.1) * (1 - r * .3), y - h * (1 - r * .35)])), "#9a7650", 3)).join(""); }
+  if (st.kind === "Row of trees") { const size = [14, 22, 34][v(1)], vary = [0, .3, .6][v(2)];
+    return along(st.pts, [50, 90, 140][v(0)]).map(([x, y], i) => { const r = size * (1 + vary * Math.sin(i * 2.7)); return line(`M${x} ${y}L${x} ${y - r}`, "#6b4f36", 5) + `<circle cx="${x}" cy="${y - r * 1.6}" r="${r}" fill="#2f7a3a"/>`; }).join(""); }
+  if (st.kind === "River") return line(d, ["#6b8f5a", "#d9c59a", "#8d8d93"][v(1)], W * 1.4 + 14) + line(d, "#3d8fd6", W * 1.4) + (v(0) ? line(d, "#9fd0ff", 2, `stroke-dasharray="${[0, 30, 12][v(0)]} 40"`) : "");
+  return line(d, MODES[S.mode][0], 6);
+}
+function strokeThings() {
+  return S.strokes.map((st, i) => { const id = "stroke" + i, n = S.strokes.slice(0, i + 1).filter((x) => x.kind === st.kind).length;
+    return { id, name: `${st.kind} ${n}`, note: WIDTHS[st.w], at: st.pts[Math.floor(st.pts.length / 2)], set: id,
+      art: strokeArt(st, id) + `<path d="${smooth(st.pts)}" stroke="#000" stroke-opacity="0" stroke-width="34" fill="none" pointer-events="stroke"/>` }; });   // a wide grip to select it by
+}
 
 // ---------- The scene (placeholder art) ----------
 // Things: id, name, note, label point, art, sockets, noodles. Nothing shows its label, sockets or noodles until it
@@ -308,6 +365,8 @@ function things() {
     T.push({ id: "lamp", name: "Ceiling lamp", note: "On when switched", at: [1080, 190], sockets: [[1080, 120]], art: `<path d="M1080 120v80" stroke="#888" stroke-width="4"/><circle cx="1080" cy="220" r="26" fill="#ffe9a8"/>` });
     T.push({ id: "switch", name: "Wall switch", note: "Turns the lamp on", at: [460, 390], art: `<rect x="445" y="400" width="30" height="44" rx="4" fill="#ddd"/>`, wires: ["lamp"] });
   }
+  const g = T.findIndex((t) => ["ground", "terrain", "room", "stage"].includes(t.id));
+  T.splice(g + 1, 0, ...strokeThings());
   // a thing whose noodle ends at the selection is linked too
   for (const t of T) t.linked = (t.wires || []).concat(T.filter((o) => (o.wires || []).includes(t.id)).map((o) => o.id));
   return T;
@@ -336,21 +395,29 @@ function place() {
   $("tags").innerHTML = shown.map((t) => { const p = at(t.at);
     return `<div class="tag glass${t === sel ? " sel" : ""}" style="left:${p.x}px;top:${p.y}px">${t.name}</div>`; }).join("");
   const pop = $("popover");
-  if (!sel) { pop.hidden = true; return; }
-  const p = at(sel.at), sets = sel.set ? SETS[sel.set] : SETS.any, id = sel.set || sel.id;
+  if (!sel) { pop.hidden = true; pop.dataset.for = ""; return; }
+  const p = at(sel.at), id = sel.set || sel.id;
   pop.hidden = false;
-  pop.innerHTML = `<h3>${sel.name}<span>${sel.note}</span></h3>` + (sel.id === "sky" && !S.sky ? "" : sets.map(([l, w], k) =>
-    `<div class="ws"><label for="r${k}">${l}<b id="w${k}">${w[setting(id, k)]}</b></label><input id="r${k}" type="range" min="0" max="${w.length - 1}" value="${setting(id, k)}" data-k="${k}" data-id="${id}"></div>`).join("")) +
-    `<small>${sel.linked.length ? `Noodled to ${sel.linked.map((o) => T.find((t) => t.id === o).name).join(", ")}. ` : ""}${sel.sockets ? `${sel.sockets.length} sockets shown. ` : ""}Esc or empty space lets go.</small>`;
+  if (pop.dataset.for !== sel.id) {
+    pop.dataset.for = sel.id;
+    pop.innerHTML = `<h3>${sel.name}<span>${sel.note}</span></h3>` + (sel.id === "sky" && !S.sky ? "" : sliders(id)) +
+      `<small>${sel.linked.length ? `Noodled to ${sel.linked.map((o) => T.find((t) => t.id === o).name).join(", ")}. ` : ""}${sel.sockets ? `${sel.sockets.length} sockets shown. ` : ""}Esc or empty space lets go.</small>`;
+  }
   pop.style.left = Math.min(innerWidth - pop.offsetWidth - 14, Math.max(14, p.x + 24)) + "px";
   pop.style.top = Math.min(innerHeight - pop.offsetHeight - 14, Math.max(70, p.y + 10)) + "px";
 }
-function pick(id) { S.picked = id; build(); }
+const sliders = (id) => setsFor(id).map(([l, w], k) =>
+  `<div class="ws"><label>${l}<b>${w[setting(id, k)]}</b></label><input type="range" min="0" max="${w.length - 1}" value="${setting(id, k)}" data-k="${k}" data-id="${id}" aria-label="${l}"></div>`).join("");
+function pick(id) { S.picked = id; if (id?.startsWith("stroke")) { S.cur = +id.slice(6); if (S.tool !== "select") setTool(S.tool); } build(); }
+// a slider beside a thing or in the tool options: store it, show its word, redraw what it changes
+function slid(e) {
+  const { id, k } = e.target.dataset; if (!id) return;
+  (S.set[id] ||= {})[k] = +e.target.value;
+  e.target.previousElementSibling.querySelector("b").textContent = setsFor(id)[k][1][e.target.value];
+  build();
+}
 $("scene").addEventListener("click", (e) => { if (S.tool !== "select") return; const g = e.target.closest("[data-obj]"); pick(g && g.dataset.obj !== S.picked ? g.dataset.obj : null); });
-$("popover").addEventListener("input", (e) => {
-  const { id, k } = e.target.dataset; (S.set[id] ||= {})[k] = +e.target.value;
-  if (id === "sky" || id === "clouds" || id === "terrain") build(); else $("w" + k).textContent = (SETS[id] || SETS.any)[k][1][e.target.value];
-});
+$("popover").addEventListener("input", slid);
 new ResizeObserver(place).observe(document.body);
 // clouds drift with the wind (the one moving thing)
 let drift = 0, lastT = performance.now();
@@ -375,9 +442,10 @@ for (const win of document.querySelectorAll(".float")) {
       layout[win.id] = { ...layout[win.id], x: win.offsetLeft, y: win.offsetTop }; keepLayout(); };
     head.addEventListener("pointermove", move); head.addEventListener("pointerup", up);
   });
-  if (getComputedStyle(win).resize !== "none") new ResizeObserver(() => {
-    if (win.offsetParent && win.offsetWidth) { layout[win.id] = { ...layout[win.id], x: win.offsetLeft, y: win.offsetTop, w: win.offsetWidth, h: win.offsetHeight }; keepLayout(); }
-  }).observe(win);
+  if (getComputedStyle(win).resize !== "none") win.addEventListener("pointerdown", (e) => {
+    const r = win.getBoundingClientRect(); if (r.right - e.clientX > 18 || r.bottom - e.clientY > 18) return;   // the resize corner
+    addEventListener("pointerup", () => { layout[win.id] = { ...layout[win.id], x: win.offsetLeft, y: win.offsetTop, w: win.offsetWidth, h: win.offsetHeight }; keepLayout(); }, { once: true });
+  });
 }
 
 // ---------- Tools: Select (V), Pen (P), Brush (B); the options window follows the tool and the mode ----------
@@ -386,7 +454,7 @@ const TOOLS = [["select", "Select", "V", `<path d="M6 3l13 7-6 2-2 6z" fill="cur
 $("toolbtns").innerHTML = TOOLS.map(([id, n, k, svg]) => `<button class="tool" data-tool="${id}" title="${n} (${k})"><svg viewBox="0 0 24 24">${svg}</svg><kbd>${k}</kbd></button>`).join("");
 const OPT = {
   select: () => [["Picks", ["Things", "Sockets", "Noodles"]], ["Snap", ["Off", "Grid", "Sockets"]]],
-  pen: (m) => [["Draws", { Terrain: ["Road", "River", "Cliff edge"], Vehicles: ["Body panel", "Trim line"], Sky: ["Flight path"], Interiors: ["Wall", "Railing"] }[m] || ["Path", "Fence", "Row of trees"]], ["Width", ["Narrow", "Medium", "Wide"]]],
+  pen: (m) => [["Draws", { Vehicles: ["Body panel", "Trim line"], Sky: ["Flight path"], Interiors: ["Wall", "Railing"] }[m] || ["Road", "Path", "Fence", "Row of trees", "River"]], ["Width", WIDTHS]],
   brush: (m) => [["Paints", { Terrain: ["Raise", "Lower", "Smooth", "Grass", "Mud"], Vehicles: ["Colour", "Dirt", "Decal"], Characters: ["Skin", "Fabric", "Hair"], Sky: ["Cloud", "Clear sky"] }[m] || ["Grass", "Flowers", "Rocks"]], ["Size", ["Small", "Medium", "Large"]], ["Strength", ["Soft", "Medium", "Hard"]]],
 };
 function setTool(t) {
@@ -395,13 +463,64 @@ function setTool(t) {
   const name = TOOLS.find((x) => x[0] === t)[1];
   $("options").hidden = t === "select";                        // Select needs no options: the stage stays clean
   $("optname").textContent = `${name} · ${S.mode}`;
-  $("optbody").innerHTML = `<h3>${name} <span>in ${S.mode}</span></h3>` + OPT[t](S.mode).map(([l, ws], k) =>
-    `<div class="ws"><label>${l}${l === "Size" ? ` <span><kbd>[</kbd> <kbd>]</kbd></span>` : ""}</label><div class="seg">${ws.map((w, i) => `<button aria-pressed="${i === 0}" data-row="${k}">${w}</button>`).join("")}</div></div>`).join("") +
-    (t === "select" ? `<small style="color:var(--t3)">Click a thing to see its label, sockets and noodles.</small>` : `<small style="color:var(--t3)">Drag in the scene to ${t === "pen" ? "draw" : "paint"}.</small>`);
-  if (t !== "select" && S.picked) pick(null);
+  // the choices, each in a drawer that opens from its header and closes once something is picked
+  $("optbody").innerHTML = `<h3>${name} <span>in ${S.mode}</span></h3>` + OPT[t](S.mode).map(([l, ws]) => { const v = optVal(t, l, ws);
+    return `<div class="drawer" data-row="${l}"><button class="head" aria-expanded="false">${l}${l === "Size" ? ` <kbd>[</kbd><kbd>]</kbd>` : ""}<b>${v}</b></button><div class="wrap"><div class="list">${ws.map((w) => `<button data-v="${w}" aria-pressed="${w === v}">${w}</button>`).join("")}</div></div></div>`; }).join("") +
+    `<div id="proc"></div>`;
+  showProc();
+  if (t !== "select" && S.picked && !S.picked.startsWith("stroke")) pick(null);
+}
+const optVal = (t, l, ws) => (S.opt[t] ||= {})[l] ?? ws[l === "Width" ? 1 : 0];
+// The second section: the procedural settings of what the tool makes. They change the stroke just drawn (or the
+// one selected) at once, and the next one starts from them.
+function showProc() {
+  const t = S.tool, [l, ws] = OPT[t](S.mode)[0], kind = optVal(t, l, ws), box = $("proc"); if (!box) return;
+  if (!SETS[kind]) { box.innerHTML = `<small style="color:var(--t3)">Drag in the scene to ${t === "pen" ? "draw" : "paint"}.</small>`; return; }
+  const cur = t === "pen" && S.cur != null && S.strokes[S.cur]?.kind === kind ? "stroke" + S.cur : null, id = cur || "def:" + kind;
+  box.innerHTML = `<h4 class="sec">${kind} settings<span>${cur ? `${T.find((x) => x.id === cur)?.name ?? ""} · changes it now` : "for the next one"}</span></h4>` +
+    `<div style="display:grid;gap:10px;margin-top:10px">${sliders(id)}</div><small style="color:var(--t3);display:block;margin-top:10px">Drag in the scene to ${t === "pen" ? `draw a ${kind.toLowerCase()}` : `paint ${kind.toLowerCase()}`}.</small>`;
 }
 $("toolbtns").addEventListener("click", (e) => { const b = e.target.closest("[data-tool]"); if (b) setTool(b.dataset.tool); });
-$("optbody").addEventListener("click", (e) => { const b = e.target.closest(".seg button"); if (!b) return; b.parentNode.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === b)); });
+$("optbody").addEventListener("click", (e) => {
+  const dr = e.target.closest(".drawer"); if (!dr) return;
+  const close = (d) => { d.classList.remove("open"); d.querySelector(".head").setAttribute("aria-expanded", false); };
+  if (e.target.closest(".head")) {                             // the header toggles its drawer; the others close
+    const open = !dr.classList.contains("open");
+    document.querySelectorAll("#optbody .drawer").forEach(close);
+    if (open) { dr.classList.add("open"); dr.querySelector(".head").setAttribute("aria-expanded", true); }
+    return;
+  }
+  const b = e.target.closest("[data-v]"); if (!b) return;
+  const row = dr.dataset.row, v = b.dataset.v; S.opt[S.tool][row] = v;
+  dr.querySelectorAll("[data-v]").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  dr.querySelector(".head b").textContent = v; close(dr);
+  const [dl, dws] = OPT.pen(S.mode)[0];
+  if (row === "Width" && S.tool === "pen" && S.strokes[S.cur]?.kind === optVal("pen", dl, dws)) { S.strokes[S.cur].w = WIDTHS.indexOf(v); build(); }
+  if (dr === document.querySelector("#optbody .drawer")) showProc();
+});
+$("optbody").addEventListener("input", slid);
+// drawing with the pen: drag in the scene
+let drawing = null, live = null;
+const toScene = (e) => { const svg = $("scene"), pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; const q = pt.matrixTransform(svg.getScreenCTM().inverse()); return [Math.round(q.x), Math.round(q.y)]; };
+$("scene").addEventListener("pointerdown", (e) => {
+  if (S.tool !== "pen" || menuOpen) return;
+  drawing = [toScene(e)]; $("scene").setPointerCapture(e.pointerId);
+  live = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  Object.entries({ fill: "none", stroke: MODES[S.mode][0], "stroke-width": 5, "stroke-linecap": "round", "stroke-dasharray": "10 8" }).forEach(([a, v]) => live.setAttribute(a, v));
+  $("scene").append(live);
+});
+$("scene").addEventListener("pointermove", (e) => {
+  if (!drawing) return; const p = toScene(e), q = drawing.at(-1);
+  if (Math.hypot(p[0] - q[0], p[1] - q[1]) > 14) { drawing.push(p); live.setAttribute("d", smooth(drawing)); }
+});
+$("scene").addEventListener("pointerup", () => {
+  if (!drawing) return; const pts = drawing; drawing = null; live.remove();
+  if (pts.length < 3) return;
+  const [l, ws] = OPT.pen(S.mode)[0], kind = optVal("pen", l, ws), i = S.strokes.length;
+  S.strokes.push({ kind, w: WIDTHS.indexOf(optVal("pen", "Width", WIDTHS)), pts });
+  S.set["stroke" + i] = { ...S.set["def:" + kind] }; S.cur = i;
+  build(); showProc(); island(`${kind} drawn: change it in the tool options, or select it later`);
+});
 
 // ---------- Top bar: Beverly menu, Modes dropdown, pills ----------
 const pillModes = () => ["World", ...CONTENT.filter((m) => S.modes.includes(m)), ...ALWAYS];
@@ -540,12 +659,12 @@ addEventListener("keydown", (e) => {
 // ---------- Start, open ----------
 function open(state) {
   $("start").hidden = true; $("hud").hidden = false;
-  S = structuredClone(state); S.path = []; setMode(S.mode);
+  S = structuredClone(state); S.path = []; S.strokes ||= []; S.opt ||= {}; S.cur ??= null; setMode(S.mode);
   if (S.picked) island(`${S.name || "Scene"} opened with ${T.find((t) => t.id === S.picked)?.name} selected`);
 }
 function begin(start, where = "On land") {
   const modes = { Character: ["Characters"], Vehicle: ["Vehicles"], Landscape: ["Terrain"], Interior: ["Interiors"] }[start];
-  open({ start, where, terrain: null, sky: null, clouds: null, set: {}, modes, picked: null, mode: modes[0], tool: "select" });   // nothing selected: a clean stage
+  open({ start, where, terrain: null, sky: null, clouds: null, set: {}, strokes: [], cur: null, opt: {}, modes, picked: null, mode: modes[0], tool: "select" });   // nothing selected: a clean stage
   island(start === "Landscape" ? `New landscape: ${where.toLowerCase()} · click anything to select it` : start === "Vehicle" ? "New vehicle, on endless ground · click anything to select it" : `New ${start.toLowerCase()} · click anything to select it`);
 }
 function goStart() { toggleMenu(false); closeDrops(); $("hud").hidden = true; $("start").hidden = false; }
