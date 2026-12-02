@@ -3,7 +3,7 @@
 //! only where Beverly differs: the body is an Avian rigid body (its collider takes the place of the prototype's body
 //! corners, and Avian adds gravity and integrates), the ground is whatever the suspension rays hit (a Slippery part
 //! grips as the prototype's ice), the input is the game's named actions, and the step is Beverly's fixed one.
-use super::{Layout, Power, Scheme, Steers, Vehicle};
+use super::{HingeKind, Layout, Power, Scheme, Steers, Vehicle};
 use crate::input::Actions;
 use crate::physics::PartBody;
 use avian3d::prelude::*;
@@ -104,15 +104,53 @@ pub struct Driving {
     pub start: (Vec3, Quat),
     /// The part's size (a model's scale).
     size: Vec3,
+    /// The doors are open (the Doors action toggles them).
+    pub doors: bool,
+    /// Each hinge's angle and how fast it is turning (`layout.hinges`' order).
+    pub hinge_angles: Vec<(f32, f32)>,
+    last_speed: f32,
 }
 
 impl Driving {
     pub fn new(part: u64, vehicle: Vehicle, layout: Layout, size: Vec3, start: (Vec3, Quat)) -> Driving {
         let eff = effective(&vehicle, &layout, size);
         let wheels = eff.wheels.iter().map(|w| WheelState { out: w.reach, roll: 0.0, contact: false }).collect();
-        Driving { part, vehicle, layout, eff, steer: 0.0, wheels, power: PowerState::Off, power_held: 0.0, starting: 0.0, lever: 0.0, drive: 0.0, braking: false, reversing: false, handbrake: false, air: false, speed: 0.0, start, size }
+        let hinges = layout.hinges.len();
+        Driving { part, vehicle, layout, eff, steer: 0.0, wheels, power: PowerState::Off, power_held: 0.0, starting: 0.0, lever: 0.0, drive: 0.0, braking: false, reversing: false, handbrake: false, air: false, speed: 0.0, start, size, doors: false, hinge_angles: vec![(0.0, 0.0); hinges], last_speed: 0.0 }
     }
     fn electric(&self) -> bool { self.vehicle.power == Power::Electric }
+
+    /// Whether a signal is on: what each light follows (the prototype's `isOn`).
+    pub fn powered(&self) -> bool { self.power != PowerState::Off }
+
+    /// The prototype's `moveHinges`, on the fixed step: doors ease open and shut, arms follow their nearest wheel, flaps
+    /// swing like damped pendulums pushed by the air and by speeding up.
+    pub fn move_hinges(&mut self, dt: f32) {
+        let accel = (self.speed - self.last_speed) / dt;
+        self.last_speed = self.speed;
+        let size = self.size;
+        for (i, h) in self.layout.hinges.iter().enumerate() {
+            let (angle, spin) = &mut self.hinge_angles[i];
+            match h.kind {
+                HingeKind::Opens => *angle += ((if self.doors { 1.2 } else { 0.0 }) - *angle) * (dt * 5.0).min(1.0),
+                HingeKind::Arm => {
+                    // the arm's far end rises and falls with its wheel
+                    let pivot = h.pivot * size;
+                    let Some((near, w)) = self.eff.wheels.iter().enumerate().min_by(|a, b| a.1.at.distance(pivot).total_cmp(&b.1.at.distance(pivot))) else { continue };
+                    let r = w.at - pivot;
+                    let lift = h.axis.cross(r).dot(self.layout.up);
+                    let rise = (w.radius + self.vehicle.ride_height) - self.wheels[near].out;
+                    if lift.abs() > 0.05 { *angle = (rise / lift).clamp(-1.0, 1.0).asin(); }
+                }
+                HingeKind::Swings => {
+                    let want = (self.speed.abs() * 0.025 + accel * 0.04).clamp(-0.4, 1.2);
+                    *spin += ((want - *angle) * 60.0 - *spin * 6.0) * dt;
+                    *angle += *spin * dt;
+                }
+                HingeKind::Still => {}
+            }
+        }
+    }
     /// The part's size (a model's scale).
     pub fn eff_size(&self) -> Vec3 { self.size }
 }
@@ -264,6 +302,7 @@ pub fn drive(time: Res<Time>, actions: Res<Actions>, mut play: ResMut<crate::pla
             play.reset_vehicle = Some((me, p, r));
             continue;
         }
+        if actions.just_pressed("Doors") && d.layout.hinges.iter().any(|h| h.kind == HingeKind::Opens) { d.doors = !d.doors; }
         let raw = Raw { throttle: actions.pressed("Forward"), brake: actions.pressed("Back"), left: actions.pressed("Left"), right: actions.pressed("Right"), handbrake: actions.pressed("Jump"), power: actions.pressed("Power") };
         let filter = SpatialQueryFilter::from_excluded_entities([me]);
         let cast = |at: Vec3, down: Dir3, reach: f32| {
@@ -275,6 +314,7 @@ pub fn drive(time: Res<Time>, actions: Res<Actions>, mut play: ResMut<crate::pla
         let (forces, drag) = step(&mut d, raw, dt, pos, rot, vel, spin, &Ground { ray: &cast });
         for (force, at) in forces { f.apply_force_at_point(force, at); }
         f.apply_force(drag);
+        d.move_hinges(dt);
         play.feet = pos;
     }
 }
@@ -296,8 +336,8 @@ mod tests {
 
     /// A box car as the prototype's Runabout: 4 wheels of 0.36 m, 1.8 m wide, 4 m long, facing -Z.
     fn runabout() -> Driving {
-        let wheel = |name: &str, x: f32, z: f32| crate::models::PieceInfo { path: vec!["car".into(), name.into()], material: None, bounds: (Vec3::new(x - 0.12, 0.0, z - 0.36), Vec3::new(x + 0.12, 0.72, z + 0.36)) };
-        let mut pieces = vec![crate::models::PieceInfo { path: vec!["car".into(), "body".into()], material: None, bounds: (Vec3::new(-0.9, 0.4, -2.0), Vec3::new(0.9, 1.1, 2.0)) }];
+        let wheel = |name: &str, x: f32, z: f32| crate::models::PieceInfo { path: vec!["car".into(), name.into()], material: None, bounds: (Vec3::new(x - 0.12, 0.0, z - 0.36), Vec3::new(x + 0.12, 0.72, z + 0.36)), nodes: vec![] };
+        let mut pieces = vec![crate::models::PieceInfo { path: vec!["car".into(), "body".into()], material: None, bounds: (Vec3::new(-0.9, 0.4, -2.0), Vec3::new(0.9, 1.1, 2.0)), nodes: vec![] }];
         pieces.extend([wheel("wheel fl", -0.8, -1.35), wheel("wheel fr", 0.8, -1.35), wheel("wheel bl", -0.8, 1.3), wheel("wheel br", 0.8, 1.3)]);
         let l = Layout::find(&pieces, false);
         Driving::new(1, Vehicle { power: Power::Electric, ..Vehicle::default() }, l, Vec3::ONE, (Vec3::ZERO, Quat::IDENTITY))

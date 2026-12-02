@@ -138,7 +138,7 @@ impl Plugin for PlayPlugin {
             .add_systems(Startup, feel)
             .add_systems(Update, (keys.run_if(playing), follow.run_if(walking)))
             .add_systems(FixedUpdate, (fit.run_if(walking), sense.run_if(walking), knocks.run_if(playing), crate::script::run.run_if(playing), crate::script::gravity.run_if(playing), controls.run_if(walking), (crate::vehicle::drive::reset, crate::vehicle::drive::drive).chain().run_if(driving)).chain())
-            .add_systems(Update, (crate::vehicle::show::chase.run_if(driving), crate::vehicle::show::wheels));
+            .add_systems(Update, (crate::vehicle::show::chase.run_if(driving), crate::vehicle::show::wheels, crate::vehicle::show::lamps, crate::vehicle::show::beams));
     }
 }
 

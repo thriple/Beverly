@@ -58,7 +58,7 @@ pub struct Piece { pub mesh: Handle<Mesh>, pub material: Handle<StandardMaterial
 /// What a model's piece is and where, without its mesh (for working out a vehicle's wheels and lights, in the editor
 /// and the game alike): the names above it, its material's name and its box in the model's space.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PieceInfo { pub path: Vec<String>, pub material: Option<String>, pub bounds: (Vec3, Vec3) }
+pub struct PieceInfo { pub path: Vec<String>, pub material: Option<String>, pub bounds: (Vec3, Vec3), pub nodes: Vec<usize> }
 
 struct Entry {
     gltf: Handle<Gltf>,
@@ -136,8 +136,8 @@ pub fn build_geometry(mut lib: ResMut<ModelLib>, gltfs: Res<Assets<Gltf>>, nodes
         let names: HashMap<AssetId<GltfMaterial>, String> = g.named_materials.iter().map(|(k, h)| (h.id(), k.to_string())).collect();
         // each glTF material becomes one StandardMaterial (none: glTF's default), shared by every piece that wears it
         let mut made: HashMap<Option<AssetId<GltfMaterial>>, Handle<StandardMaterial>> = HashMap::new();
-        let info: Vec<PieceInfo> = found.iter().map(|(_, material, _, path, bounds)| PieceInfo { path: path.clone(), material: material.as_ref().and_then(|h| names.get(&h.id()).cloned()), bounds: *bounds }).collect();
-        let pieces = found.into_iter().filter_map(|(mesh, material, m, path, _)| {
+        let info: Vec<PieceInfo> = found.iter().map(|(_, material, _, path, bounds, nodes)| PieceInfo { path: path.clone(), material: material.as_ref().and_then(|h| names.get(&h.id()).cloned()), bounds: *bounds, nodes: nodes.clone() }).collect();
+        let pieces = found.into_iter().filter_map(|(mesh, material, m, path, _, _)| {
             let id = material.as_ref().map(|h| h.id());
             if !made.contains_key(&id) {
                 let src = match &material { Some(h) => gmats.get(h)?.clone(), None => GltfMaterial::default() };
@@ -187,19 +187,21 @@ impl ModelLib {
 }
 
 #[allow(clippy::type_complexity)]
-fn gather(g: &Gltf, nodes: &Assets<GltfNode>, gmeshes: &Assets<GltfMesh>, meshes: &Assets<Mesh>, found: &mut Vec<(Handle<Mesh>, Option<Handle<GltfMaterial>>, Mat4, Vec<String>, (Vec3, Vec3))>) -> Option<Tris> {
+fn gather(g: &Gltf, nodes: &Assets<GltfNode>, gmeshes: &Assets<GltfMesh>, meshes: &Assets<Mesh>, found: &mut Vec<(Handle<Mesh>, Option<Handle<GltfMaterial>>, Mat4, Vec<String>, (Vec3, Vec3), Vec<usize>)>) -> Option<Tris> {
     // roots: nodes that are nobody's child
     let mut child = std::collections::HashSet::new();
     for h in &g.nodes {
         for c in &nodes.get(h)?.children { child.insert(c.id()); }
     }
     let mut out = Tris::default();
-    let mut stack: Vec<(Handle<GltfNode>, Mat4, Vec<String>)> = g.nodes.iter().filter(|h| !child.contains(&h.id())).map(|h| (h.clone(), Mat4::IDENTITY, vec![])).collect();
-    while let Some((h, parent, above)) = stack.pop() {
+    let mut stack: Vec<(Handle<GltfNode>, Mat4, Vec<String>, Vec<usize>)> = g.nodes.iter().filter(|h| !child.contains(&h.id())).map(|h| (h.clone(), Mat4::IDENTITY, vec![], vec![])).collect();
+    while let Some((h, parent, above, above_ids)) = stack.pop() {
         let n = nodes.get(&h)?;
         let m = parent * n.transform.to_matrix();
         let mut path = above;
         path.push(n.name.clone());
+        let mut ids = above_ids;
+        ids.push(n.index);
         if let Some(mh) = &n.mesh {
             for prim in &gmeshes.get(mh)?.primitives {
                 let mesh = meshes.get(&prim.mesh)?;
@@ -208,7 +210,7 @@ fn gather(g: &Gltf, nodes: &Assets<GltfNode>, gmeshes: &Assets<GltfMesh>, meshes
                     _ => vec![],
                 };
                 let bounds = pos.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
-                found.push((prim.mesh.clone(), prim.material.clone(), m, path.clone(), bounds));
+                found.push((prim.mesh.clone(), prim.material.clone(), m, path.clone(), bounds, ids.clone()));
                 if pos.is_empty() { continue; }
                 let idx: Vec<usize> = match mesh.indices() {
                     Some(i) => i.iter().collect(),
@@ -219,7 +221,7 @@ fn gather(g: &Gltf, nodes: &Assets<GltfNode>, gmeshes: &Assets<GltfMesh>, meshes
                 }
             }
         }
-        for c in &n.children { stack.push((c.clone(), m, path.clone())); }
+        for c in &n.children { stack.push((c.clone(), m, path.clone(), ids.clone())); }
     }
     Some(out)
 }
