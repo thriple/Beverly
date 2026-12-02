@@ -5,7 +5,8 @@ needs them.
 
 ## Where we are
 
-- **Main** is at the Sockets release, Windows build **150**. Everything is pushed.
+- **Main** is at the Sockets release (build 150) plus the merged `vehicles` branch: driving, lights and hinges (not a
+  release yet: `vehicle-drive` isn't finished). Everything is pushed.
 - **The plan (user, 2026-12-02):** build the **track game first, in today's editor**, then the overhaul's new layout
   (`docs/overhaul.md`, mock-up `docs/ui/overhaul-draft.html`), switched over in one release.
 - **The rule that matters most now:** Beverly has to put the game together itself. The user places and sets every piece
@@ -48,11 +49,15 @@ needs them.
    fits to snap and attach. Code: `level/socket.rs` (data, fit, `snap`, `joined`), `editor/sockets.rs` (pins, Add a
    socket, the drag), the panel's Sockets group, MCP `add_socket` / `change_socket` / `remove_socket` / `snap_socket`.
    Test `tests/sockets`. Not done yet: a socket's twist (spin about its out axis) and capacity; wheels will need the twist.
-3. **`vehicle-drive`** (L, 2 parts), built on the **`vehicles` branch** (create it from main; only the `vehicles` and
-   `vehicle-drive` entries of features.json are edited there, and main runs roadmap.py after each merge). Spec:
-   `docs/vehicles.md` section 11b. The working prototype is `docs/vehicles-prototype/` (three.js; `README.md` there
-   explains it, and the user's model `electric-truck.dae` is there; it's large, so don't read it whole).
-   It also needs `models-split` and `cameras` (check their status in features.json).
+3. **`vehicle-drive`** (L), **in progress**, built on the `vehicles` branch and merged into main 2026-12-02. Decided
+   with the user (docs/vehicles.md, decisions 8 to 10): a **Vehicle setting on a model part** (the full Vehicles mode
+   comes with the overhaul); SketchUp models come in through `tools/dae2glb.py`; driving is a **port of the prototype,
+   not a new design** ("the setting and feel work well for me": read `docs/vehicles-prototype/*.js` before changing
+   anything they'd notice). Code: `editor/src/vehicle/` (`mod.rs`: settings and `Layout::find` for wheels, axles,
+   front, lamps, hinges from names; `drive.rs`: `effective`, `control`, `step` on an Avian body; `show.rs`: follow
+   camera, wheels, hinges, lamps, beams), `editor/vehicles.rs` (the selected vehicle's overlay). Test `tests/vehicle`
+   (the user's truck). Left: placed lights and exhausts (on sockets), turn signals and the interior light, exhaust
+   puffs, Adjust's drag handles; then release it.
 4. **`roads`** (M): the pen draws a simple road (asphalt, centre markings, edges, width with scales, solid to vehicles).
 5. **`race`** (M): a START screen, a 3-2-1 countdown, a finish-line zone counting laps (3 by default) and a WINNER
    overlay, built on zones' Entered events and wires.
@@ -62,9 +67,9 @@ needs them.
 
 - **A fresh container** needs: `apt-get install -y libudev-dev libasound2-dev libxkbcommon-dev libxkbcommon-x11-0
   libwayland-dev pkg-config xvfb mesa-vulkan-drivers xdotool` (xdotool drives the mouse for hand checks).
-- **Build:** `cd editor && cargo build`. **Unit tests:** `cargo test` (119 pass). Clippy isn't installed in this
+- **Build:** `cd editor && cargo build`. **Unit tests:** `cargo test` (123 pass). Clippy isn't installed in this
   container.
-- **Scripted tests:** `BEVERLY_LITE=1 xvfb-run -a tools/run-tests.sh` (all 28 pass). One test:
+- **Scripted tests:** `BEVERLY_LITE=1 xvfb-run -a tools/run-tests.sh` (all 29 pass). One test:
   `BEVERLY_LITE=1 xvfb-run -a editor/target/debug/beverly-player tests/world --test tests/world.ron`.
   Screenshots land in `tests/<name>/test-output/` (not committed); look at them.
 - **After each finished part:** update the feature's note in `editor/features.json`, run `python3 tools/roadmap.py`
@@ -79,7 +84,8 @@ needs them.
 ## The user
 
 - They're not a programmer. Give short, plain replies, work in small playable steps, and ask when a choice is theirs.
-- Their latest words: "Yes, start on sockets" (done, build 150).
+- Their latest words: "finish lights and hinges first, then merge" (done). They try builds from the Windows run's
+  artifacts on the Actions tab when there's no release.
 - Nothing is waiting on them. The vehicle prototype is settled for now; more feedback on it may come.
 
 ## Loose ends
