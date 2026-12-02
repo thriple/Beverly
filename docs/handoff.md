@@ -12,6 +12,33 @@ needs them.
   in Beverly (parts, settings, noodles), never game code written for this game, and exports it with File > Export.
   The check is `tests/track`, built only through the MCP server and played to the WINNER overlay by a scripted test.
 
+## The overhaul draft (the layout to build towards)
+
+- **File:** `docs/ui/overhaul-draft.html`, **draft 8**, the last version the user approved ("let's work in what we've
+  got with Draft 7"; 8 only moved the scale control and the key tooltip). It's one self-contained page (about 740 lines,
+  70 KB): open it in a browser or Playwright to see it. It's also published privately at
+  https://claude.ai/artifact/FyyhGeBdhz48pqeteyFjfP.
+- **What it shows:**
+  - the start screen (Character, Vehicle, Landscape, Interior);
+  - the top bar (Beverly ▾, Modes ▾, mode pills, then UI, Screens and Animatics);
+  - a clean stage, where labels, sockets and noodles show only for the selection;
+  - the floating V/P/B toolbar and its tool options window (a Draws/Paints drawer, then the procedural settings);
+  - number sliders with a typed box and scale notches (Macro to X-large) beside the section header;
+  - the Tab menu as a library (strip, pop-ups, breadcrumbs, "Load a ___…"; keys ← → ↑ Enter ↓ Esc 1–9);
+  - floating windows that remember their place and size;
+  - sky, clouds and a follow camera noodled to what it follows.
+- **Where to look in it:** grep for these rather than reading it whole:
+  - `SETS` / `setting` / `sliders`: the settings beside the selection;
+  - `SCALES` / `scaleCtl`: the scale notches;
+  - `strokeArt`: what the pen draws (Road, Path, Fence…);
+  - `LIB`: the Tab menu's folders;
+  - `layout`: window places;
+  - `#start`, `#popover`, `#proc`: the screens.
+- **How it's used:** it sets the **layout only**. Colours, type, icons and controls still come from `docs/ui/`
+  (HANDOFF.md, tokens, icons). The written plan built from it is `docs/overhaul.md` (the target table and the shell's
+  six parts). The track game is built in today's editor first, but anything new (for example sockets' pins, the road's
+  width slider with scales, the race's screens) should be shaped so it drops into this layout later.
+
 ## The track game: what's left, in order (`python3 tools/roadmap.py` gives the same order)
 
 1. ~~`world-settings`~~ **done** (build 149): Level > Lighting > Ground (Endless / None, colour) and Sky (black).
