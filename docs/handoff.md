@@ -5,8 +5,7 @@ needs them.
 
 ## Where we are
 
-- **Main** is at the Sockets release (build 150) plus the merged `vehicles` branch: driving, lights and hinges (not a
-  release yet: `vehicle-drive` isn't finished). Everything is pushed.
+- **Main** is at the Drive a vehicle release, Windows build **152**. Everything is pushed.
 - **The plan (user, 2026-12-02):** build the **track game first, in today's editor**, then the overhaul's new layout
   (`docs/overhaul.md`, mock-up `docs/ui/overhaul-draft.html`), switched over in one release.
 - **The rule that matters most now:** Beverly has to put the game together itself. The user places and sets every piece
@@ -49,15 +48,14 @@ needs them.
    fits to snap and attach. Code: `level/socket.rs` (data, fit, `snap`, `joined`), `editor/sockets.rs` (pins, Add a
    socket, the drag), the panel's Sockets group, MCP `add_socket` / `change_socket` / `remove_socket` / `snap_socket`.
    Test `tests/sockets`. Not done yet: a socket's twist (spin about its out axis) and capacity; wheels will need the twist.
-3. **`vehicle-drive`** (L), **in progress**, built on the `vehicles` branch and merged into main 2026-12-02. Decided
-   with the user (docs/vehicles.md, decisions 8 to 10): a **Vehicle setting on a model part** (the full Vehicles mode
-   comes with the overhaul); SketchUp models come in through `tools/dae2glb.py`; driving is a **port of the prototype,
-   not a new design** ("the setting and feel work well for me": read `docs/vehicles-prototype/*.js` before changing
-   anything they'd notice). Code: `editor/src/vehicle/` (`mod.rs`: settings and `Layout::find` for wheels, axles,
-   front, lamps, hinges from names; `drive.rs`: `effective`, `control`, `step` on an Avian body; `show.rs`: follow
-   camera, wheels, hinges, lamps, beams), `editor/vehicles.rs` (the selected vehicle's overlay). Test `tests/vehicle`
-   (the user's truck). Left: placed lights and exhausts (on sockets), turn signals and the interior light, exhaust
-   puffs, Adjust's drag handles; then release it.
+3. ~~`vehicle-drive`~~ **done** (build 152), built on the `vehicles` branch and merged. Decided with the user
+   (docs/vehicles.md, decisions 8 to 10): a **Vehicle setting on a model part** (the full Vehicles mode comes with the
+   overhaul); SketchUp models come in through `tools/dae2glb.py`; driving is a **port of the prototype, not a new
+   design** ("the setting and feel work well for me": read `docs/vehicles-prototype/*.js` before changing anything
+   they'd notice). Code: `editor/src/vehicle/` (`mod.rs`: settings, `Layout::find`, fittings; `drive.rs`: physics;
+   `show.rs`: camera, wheels, hinges, lamps, beams, fittings; `exhaust.rs`: smoke, one mesh per vehicle),
+   `editor/vehicles.rs` (overlay, centre-of-mass drag). Fittings are sockets typed Headlight, Brake light, Reverse
+   light, Turn signal, Interior light or Exhaust. Test `tests/vehicle` (the user's truck, the prototype's defaults).
 4. **`roads`** (M): the pen draws a simple road (asphalt, centre markings, edges, width with scales, solid to vehicles).
 5. **`race`** (M): a START screen, a 3-2-1 countdown, a finish-line zone counting laps (3 by default) and a WINNER
    overlay, built on zones' Entered events and wires.
@@ -84,8 +82,9 @@ needs them.
 ## The user
 
 - They're not a programmer. Give short, plain replies, work in small playable steps, and ask when a choice is theirs.
-- Their latest words: "finish lights and hinges first, then merge" (done). They try builds from the Windows run's
-  artifacts on the Actions tab when there's no release.
+- Their latest words: "finish the rest of vehicle driving, but do exhaust more realistic (and performant), then
+  release" (done, build 152). They try builds from the Windows run's artifacts on the Actions tab when there's no
+  release.
 - Nothing is waiting on them. The vehicle prototype is settled for now; more feedback on it may come.
 
 ## Loose ends
