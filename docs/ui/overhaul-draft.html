@@ -74,6 +74,9 @@ kbd{font:500 12px var(--mono);background:var(--field);border:1px solid rgba(255,
 #options h3{margin:0;font:700 15px var(--sans)}
 #options h3 span{color:var(--t3);font-weight:400}
 .num{display:flex;align-items:center;gap:5px;color:var(--t2)}
+.num .unit{min-width:1.6em}
+.scale{display:flex;justify-content:flex-end;align-items:center;gap:8px;font-size:11px;color:var(--t3);margin-bottom:-4px}
+.scale input[type=range]{flex:0 0 92px;width:92px;height:16px;margin:0;accent-color:var(--t2)}
 .num input{width:58px;background:var(--field);border:1px solid rgba(255,255,255,.14);border-radius:6px;color:var(--t1);font:500 13px var(--mono);padding:2px 6px;text-align:right}
 .num input:focus{outline:2px solid var(--accent);outline-offset:1px}
 .drawer{background:var(--field);border-radius:10px}
@@ -157,6 +160,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
   </div>
   <div id="sub" class="glass" hidden></div>
   <input type="file" id="loadfile" hidden>
+  <datalist id="scaleticks"><option value="0"></option><option value="1"></option><option value="2"></option><option value="3"></option><option value="4"></option></datalist>
 </div>
 
 <script>
@@ -278,17 +282,17 @@ const SETS = {
   terrain: [["Hills", ["Gentle", "Rolling", "Steep"], 1], ["Detail", ["Driving", "Walking"], 0]],
   any: [["Size", ["Small", "Medium", "Large"], 1], ["Colour", ["Cool", "Plain", "Warm"], 1]],
   // what the pen draws: the curve is the description, these make the thing along it
-  Road: [["Width", null, 7, { min: 1, max: 20, unit: "m" }], ["Lanes", ["One", "Two", "Four"], 1], ["Markings", ["None", "Centre line", "Dashed"], 2], ["Kerbs", ["None", "Low", "High"], 0], ["Over bumps", ["Hugs the ground", "Smooths them", "Bridges gaps"], 1]],
-  Path: [["Width", null, 2, { min: 1, max: 20, unit: "m" }], ["Surface", ["Dirt", "Gravel", "Stone"], 0], ["Edges", ["Soft", "Hard"], 0], ["Wander", ["Straight", "Some", "Lots"], 1]],
+  Road: [["Width", null, 7, { scaled: true }], ["Lanes", ["One", "Two", "Four"], 1], ["Markings", ["None", "Centre line", "Dashed"], 2], ["Kerbs", ["None", "Low", "High"], 0], ["Over bumps", ["Hugs the ground", "Smooths them", "Bridges gaps"], 1]],
+  Path: [["Width", null, 2, { scaled: true }], ["Surface", ["Dirt", "Gravel", "Stone"], 0], ["Edges", ["Soft", "Hard"], 0], ["Wander", ["Straight", "Some", "Lots"], 1]],
   Fence: [["Post spacing", ["Close", "Normal", "Wide"], 1], ["Height", ["Low", "Waist", "Tall"], 1], ["Rails", ["One", "Two", "Three"], 1], ["Lean", ["None", "Some", "Lots"], 0]],
   "Row of trees": [["Spacing", ["Close", "Normal", "Wide"], 1], ["Size", ["Small", "Medium", "Big"], 1], ["Variety", ["Same", "Mixed", "Wild"], 1]],
-  River: [["Width", null, 8, { min: 1, max: 20, unit: "m" }], ["Flow", ["Still", "Gentle", "Fast"], 1], ["Banks", ["Grassy", "Sandy", "Rocky"], 1]],
+  River: [["Width", null, 8, { scaled: true }], ["Flow", ["Still", "Gentle", "Fast"], 1], ["Banks", ["Grassy", "Sandy", "Rocky"], 1]],
   // what the brush paints
   "Camera rail": [["Speed", ["Crawl", "Steady", "Swoop"], 1], ["Smoothness", ["Tight", "Eased", "Floaty"], 1], ["Looks at", ["Along the rail", "The player", "A target"], 1]],
   camera: [["Distance", ["Close", "Medium", "Far"], 1], ["Height", ["Low", "Shoulder", "High"], 1], ["Lag", ["Tight", "Smooth", "Floaty"], 1], ["Look ahead", ["Off", "Some", "Lots"], 1]],
   // every brush: size ([ ]), strength, and edge softness (Shift+[ ])
   // numbers in fine steps, typed or slid: [label, null, start, { min, max, unit }]
-  brush: [["Size", null, 8, { min: 1, max: 100, unit: "m" }], ["Strength", null, 50, { min: 1, max: 100, unit: "%" }], ["Edge hardness", null, 50, { min: 0, max: 100, unit: "%" }],
+  brush: [["Size", null, 8, { scaled: true }], ["Strength", null, 50, { min: 1, max: 100, unit: "%" }], ["Edge hardness", null, 50, { min: 0, max: 100, unit: "%" }],
     ["Opacity", null, 100, { min: 1, max: 100, unit: "%" }]],
   Grass: [["Height", ["Short", "Medium", "Tall"], 1], ["Density", ["Sparse", "Even", "Lush"], 1], ["Flowers", ["None", "Some", "Lots"], 0]],
   Raise: [["Shape", ["Round", "Plateau", "Peak"], 0], ["Falloff", ["Soft", "Hard"], 0]],
@@ -298,6 +302,12 @@ const SETS = {
 const kindOf = (id) => id.startsWith("stroke") ? S.strokes[+id.slice(6)]?.kind : id.startsWith("def:") ? id.slice(4) : id;
 const setsFor = (id) => SETS[kindOf(id)] || SETS.any;
 const setting = (id, k) => S.set[id]?.[k] ?? setsFor(id)[k][2];
+// Sizes come in scales: the notches above a size slider pick one, and the slider moves in that scale's steps.
+const SCALES = [["Macro", "mm", .001, 1, 100, 1], ["Small", "cm", .01, 1, 100, 1], ["Medium", "m", 1, 1, 100, 1], ["Large", "m", 1, 10, 1000, 10], ["X-large", "km", 1000, 1, 100, 1]];
+const scaleOf = (id, k) => S.set[id]?.["s" + k] ?? 2;
+const spec = (id, k) => { const n = setsFor(id)[k][3]; if (!n.scaled) return { ...n, step: 1, f: 1 };
+  const [name, unit, f, min, max, step] = SCALES[scaleOf(id, k)]; return { name, unit, f, min, max, step, scaled: true }; };
+const metres = (id, l) => { const k = setsFor(id).findIndex((x) => x[0] === l); return k < 0 ? null : setting(id, k) * spec(id, k).f; };
 
 // ---------- Pen strokes: a curve, and what is made along it ----------
 const smooth = (P) => P.length < 3 ? `M${P.map((p) => p.join(" ")).join("L")}` :
@@ -312,7 +322,7 @@ function along(P, step) {                                      // points every `
   return out;
 }
 function strokeArt(st, id) {
-  const v = (l) => setting(id, setsFor(id).findIndex((x) => x[0] === l)), W = (v("Width") ?? 7) * 4.4, d = smooth(st.pts), line = (dd, c, w, extra = "") => `<path d="${dd}" stroke="${c}" stroke-width="${w}" fill="none" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
+  const v = (l) => setting(id, setsFor(id).findIndex((x) => x[0] === l)), W = Math.max(2, Math.min(160, (metres(id, "Width") ?? 7) * 4.4)), d = smooth(st.pts), line = (dd, c, w, extra = "") => `<path d="${dd}" stroke="${c}" stroke-width="${w}" fill="none" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
   if (st.kind === "Road") { const w = W * [.7, 1, 1.7][v("Lanes")];
     return (v("Kerbs") ? line(d, "#d9d6cf", w + [0, 8, 14][v("Kerbs")]) : "") + line(d, "#3a3a40", w) + (v("Markings") ? line(d, "#f3f3f1", 3, v("Markings") === 2 ? `stroke-dasharray="18 14"` : "") : ""); }
   if (st.kind === "Path") { const a = [0, 6, 14][v("Wander")], P = st.pts.map(([x, y], i) => [x + Math.sin(i * 1.7) * a, y + Math.cos(i * 1.3) * a]), dd = smooth(P), c = ["#b08a5a", "#a8a29a", "#8d8d93"][v("Surface")];
@@ -329,7 +339,7 @@ function strokeArt(st, id) {
 }
 function strokeThings() {
   return S.strokes.map((st, i) => { const id = "stroke" + i, n = S.strokes.slice(0, i + 1).filter((x) => x.kind === st.kind).length;
-    return { id, name: `${st.kind} ${n}`, note: setsFor(id)[0][0] === "Width" ? `${setting(id, 0)} m wide` : "", at: st.pts[Math.floor(st.pts.length / 2)], set: id,
+    return { id, name: `${st.kind} ${n}`, note: setsFor(id)[0][0] === "Width" ? `${setting(id, 0)} ${spec(id, 0).unit} wide` : "", at: st.pts[Math.floor(st.pts.length / 2)], set: id,
       art: strokeArt(st, id) + `<path d="${smooth(st.pts)}" stroke="#000" stroke-opacity="0" stroke-width="34" fill="none" pointer-events="stroke"/>` }; });   // a wide grip to select it by
 }
 
@@ -435,15 +445,24 @@ function place() {
 // A word slider (Lanes: One, Two, Four) or a number slider in steps of 1 with a box to type the number.
 const sliders = (id, hide = []) => setsFor(id).map(([l, w, , n], k) => hide.includes(l) ? "" : w ?
   `<div class="ws"><label>${l}<b>${w[setting(id, k)]}</b></label><input type="range" min="0" max="${w.length - 1}" value="${setting(id, k)}" data-k="${k}" data-id="${id}" aria-label="${l}"></div>` :
-  `<div class="ws"><label>${l}<span class="num"><input type="number" min="${n.min}" max="${n.max}" step="1" value="${setting(id, k)}" data-k="${k}" data-id="${id}" aria-label="${l} (${n.unit})">${n.unit}</span></label>` +
-  `<input type="range" min="${n.min}" max="${n.max}" step="1" value="${setting(id, k)}" data-k="${k}" data-id="${id}" aria-label="${l}"></div>`).join("");
+  ((q) => `<div class="ws">${q.scaled ? `<div class="scale"><span>${q.name}</span><input type="range" min="0" max="4" step="1" list="scaleticks" value="${scaleOf(id, k)}" data-sk="${k}" data-id="${id}" aria-label="${l} scale"></div>` : ""}` +
+  `<label>${l}<span class="num"><input type="number" min="${q.min}" max="${q.max}" step="${q.step}" value="${setting(id, k)}" data-k="${k}" data-id="${id}" aria-label="${l}"><span class="unit">${q.unit}</span></span></label>` +
+  `<input type="range" min="${q.min}" max="${q.max}" step="${q.step}" value="${setting(id, k)}" data-k="${k}" data-id="${id}" aria-label="${l}"></div>`)(spec(id, k))).join("");
 function pick(id) { S.picked = id; if (id?.startsWith("stroke")) { S.cur = +id.slice(6); if (S.tool !== "select") setTool(S.tool); } build(); }
 // a slider beside a thing or in the tool options: store it, show its word, redraw what it changes
 function slid(e) {
-  const { id, k } = e.target.dataset; if (!id) return;
-  const [, w, , n] = setsFor(id)[k], row = e.target.closest(".ws");
+  const { id, k, sk } = e.target.dataset; if (!id) return;
+  const row = e.target.closest(".ws");
+  if (sk != null) {                                            // a new scale: keep the size, in the new scale's units
+    const m = setting(id, sk) * spec(id, sk).f; (S.set[id] ||= {})["s" + sk] = +e.target.value;
+    const q = spec(id, sk), v = Math.max(q.min, Math.min(q.max, Math.round(m / q.f / q.step) * q.step)); S.set[id][sk] = v;
+    row.querySelector(".scale span").textContent = q.name; row.querySelector(".unit").textContent = q.unit;
+    row.querySelectorAll("input[data-k]").forEach((x) => Object.assign(x, { min: q.min, max: q.max, step: q.step, value: v }));
+    return build();
+  }
+  const [, w, , n] = setsFor(id)[k];
   let v = +e.target.value;
-  if (n) { if (e.target.value === "" || Number.isNaN(v)) return; v = Math.max(n.min, Math.min(n.max, Math.round(v))); if (e.type === "change") e.target.value = v; }
+  if (n) { if (e.target.value === "" || Number.isNaN(v)) return; const q = spec(id, k); v = Math.max(q.min, Math.min(q.max, Math.round(v / q.step) * q.step)); if (e.type === "change") e.target.value = v; }
   (S.set[id] ||= {})[k] = v;
   if (w) row.querySelector("b").textContent = w[v]; else row.querySelectorAll("input").forEach((x) => { if (x !== e.target) x.value = v; });
   build();
@@ -667,8 +686,8 @@ addEventListener("keydown", (e) => {
   if (!menuOpen) {
     if (k === "Escape") { if (S.picked) pick(null); closeDrops(); }
     if (S.tool === "brush" && (e.code === "BracketLeft" || e.code === "BracketRight")) {   // [ ] size by 1, Shift+[ ] edge hardness by 5
-      const k2 = e.shiftKey ? 2 : 0, [l, , , n] = SETS.brush[k2], v = Math.max(n.min, Math.min(n.max, setting("brush", k2) + (e.code === "BracketRight" ? 1 : -1) * (e.shiftKey ? 5 : 1)));
-      (S.set.brush ||= {})[k2] = v; showProc(); island(`${l}: ${v}${n.unit === "m" ? " m" : n.unit}`); return;
+      const k2 = e.shiftKey ? 2 : 0, l = SETS.brush[k2][0], q = spec("brush", k2), v = Math.max(q.min, Math.min(q.max, setting("brush", k2) + (e.code === "BracketRight" ? 1 : -1) * (e.shiftKey ? 5 : q.step)));
+      (S.set.brush ||= {})[k2] = v; showProc(); island(`${l}: ${v}${q.unit === "%" ? "%" : " " + q.unit}`); return;
     }
     const t = { v: "select", p: "pen", b: "brush" }[k.toLowerCase()];
     if (t && !e.ctrlKey && !e.metaKey) setTool(t);
