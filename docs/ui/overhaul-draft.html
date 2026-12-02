@@ -4,12 +4,11 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&family=Roboto+Mono:wght@500&display=swap">
 <style>
 /* VOICE everyday tool, a game editor that feels like a game
-   IDEA the world is the editor: labels, pins and noodles live in the scene; menus float over it like a game's HUD
-   PICTURE the full-screen scene for the chosen start (vehicle on endless ground, landscape, character, interior)
+   IDEA the world is the editor: a clean stage; labels, sockets and noodles appear only for what you select
+   PICTURE the full-screen scene for the chosen start, with sky and clouds that answer their settings
    COLOUR Beverly's dark glass and ink, each mode's own colour from the redesign (World yellow, Vehicles lime ...)
    TYPE Roboto 900 for titles + Roboto, Roboto Mono for keys
-   LAYOUT top: Beverly menu, Modes, pills for the modes in the scene, then UI / Screens / Animatics; scene fills the
-          window; Tab strip along the bottom; phone: the pill row scrolls, cards get smaller */
+   LAYOUT top: Beverly, Modes, mode pills; left: floating toolbar; beside it the tool's options; bottom: Tab strip */
 :root{color-scheme:dark;--ink:#0E0E10;--glass:rgba(18,18,21,.84);--pop:#1A1A1E;--field:#1F1F23;--sel:#2A2A2F;--t1:#F3F3F1;--t2:#B0B0B6;--t3:#8E8E95;--mode:#FFD60A;--accent:#8C7DFF;--sans:Roboto,system-ui,sans-serif;--mono:"Roboto Mono",ui-monospace,monospace}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
@@ -18,9 +17,10 @@ body{margin:0;background:var(--ink);color:var(--t1);font:15px/1.45 var(--sans);o
 button{font:inherit;color:inherit;cursor:pointer}
 kbd{font:500 12px var(--mono);background:var(--field);border:1px solid rgba(255,255,255,.12);border-bottom-width:2px;border-radius:5px;padding:1px 6px;color:var(--t1)}
 #scene{position:fixed;inset:0;width:100%;height:100%}
+#scene [data-obj]{cursor:pointer}
 .glass{background:var(--glass);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);border-radius:14px;backdrop-filter:blur(10px)}
 /* start screen */
-#start{position:fixed;inset:0;display:grid;align-content:center;gap:28px;padding:24px max(5vw,16px);background:radial-gradient(120% 90% at 50% 110%,#23232a,#0E0E10 70%);overflow:auto;z-index:5}
+#start{position:fixed;inset:0;display:grid;align-content:center;gap:28px;padding:24px max(5vw,16px);background:radial-gradient(120% 90% at 50% 110%,#23232a,#0E0E10 70%);overflow:auto;z-index:9}
 #start h1{margin:0;font:900 clamp(34px,5vw,56px)/1.05 var(--sans);letter-spacing:-.02em;text-align:center}
 #start p.lead{margin:-14px auto 0;color:var(--t2);text-align:center;max-width:56ch}
 .starts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:16px;max-width:1180px;width:100%;margin:0 auto}
@@ -33,11 +33,12 @@ kbd{font:500 12px var(--mono);background:var(--field);border:1px solid rgba(255,
 .chip{background:var(--field);border-radius:99px;padding:6px 11px;font-size:13px;color:var(--t1)}
 .chip:hover,.chip:focus-visible{background:var(--c);color:var(--ink);outline:0}
 #start small{color:var(--t3);text-align:center}
-/* top bar: Beverly menu, Modes, pills */
+/* top bar */
 #hud{position:fixed;inset:0;pointer-events:none}
 #hud>*{pointer-events:auto}
-#bar,.dropdown,#sub,#menu{z-index:3}
-#island{z-index:4}
+#bar,.dropdown,#sub,#menu{z-index:5}
+#island{z-index:6}
+.float{z-index:4}
 #bar{position:absolute;top:max(12px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));display:flex;gap:8px;align-items:center}
 #pills{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;flex:1;padding:2px}
 .drop,.pill,.hbtn{flex:0 0 auto;border:0;border-radius:99px;padding:8px 14px;background:var(--glass);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);white-space:nowrap;font-size:14px}
@@ -56,11 +57,30 @@ kbd{font:500 12px var(--mono);background:var(--field);border:1px solid rgba(255,
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--c);margin-right:9px}
 #island{position:absolute;top:calc(max(12px,env(safe-area-inset-top)) + 52px);left:50%;transform:translate(-50%,-30px);opacity:0;padding:9px 16px;border-radius:99px;transition:transform .35s cubic-bezier(.3,1.5,.5,1),opacity .2s;white-space:nowrap;pointer-events:none}
 #island.on{transform:translate(-50%,0);opacity:1}
-/* labels in the scene */
-.tag{position:absolute;transform:translate(-50%,calc(-100% - 10px));padding:5px 10px;border:0;border-radius:9px;font-size:13px;white-space:nowrap}
+/* floating windows: dragged by their title, sized from the corner, remembered between sessions */
+.float{position:absolute;display:grid;grid-template-rows:auto 1fr;overflow:hidden}
+.float>header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px 5px;cursor:grab;touch-action:none;user-select:none;font-size:12px;color:var(--t3)}
+.float>header::before{content:"";width:18px;height:4px;border-radius:2px;background:var(--t3);opacity:.6}
+#tools{left:16px;top:84px;width:62px}
+#tools .body{display:grid;gap:6px;padding:4px 8px 10px}
+.tool{display:grid;place-items:center;width:46px;height:46px;border:0;border-radius:11px;background:none;position:relative}
+.tool svg{width:24px;height:24px}
+.tool kbd{position:absolute;right:2px;bottom:2px;font-size:9px;padding:0 3px;border-width:1px}
+.tool:hover{background:var(--sel)}
+.tool[aria-pressed=true]{background:var(--mode);color:var(--ink)}
+.tool[aria-pressed=true] kbd{background:rgba(0,0,0,.15);color:var(--ink)}
+#options{left:90px;top:84px;width:250px;height:250px;resize:both;min-width:200px;min-height:150px;max-width:480px}
+#options .body{padding:2px 14px 14px;display:grid;gap:12px;align-content:start;overflow:auto}
+#options h3{margin:0;font:700 15px var(--sans)}
+#options h3 span{color:var(--t3);font-weight:400}
+.seg{display:flex;flex-wrap:wrap;gap:4px}
+.seg button{border:0;background:var(--field);border-radius:8px;padding:6px 10px;font-size:13px}
+.seg button[aria-pressed=true]{background:var(--mode);color:var(--ink);font-weight:700}
+/* the selected thing: its label, sockets and noodles; settings beside it */
+.tag{position:absolute;transform:translate(-50%,calc(-100% - 10px));padding:5px 10px;border:0;border-radius:9px;font-size:13px;white-space:nowrap;pointer-events:none;animation:pop .2s cubic-bezier(.3,1.5,.5,1)}
 .tag::after{content:"";position:absolute;left:50%;bottom:-5px;width:10px;height:10px;background:inherit;transform:translateX(-50%) rotate(45deg);border-radius:2px}
 .tag.sel{background:var(--mode);color:var(--ink);font-weight:700}
-#popover{position:absolute;width:250px;padding:12px 14px;display:grid;gap:10px}
+#popover{position:absolute;width:250px;padding:12px 14px;display:grid;gap:10px;z-index:3}
 #popover h3{margin:0;font:700 15px var(--sans);display:flex;justify-content:space-between;gap:10px}
 #popover h3 span{color:var(--t3);font-weight:400;font-size:13px;text-align:right}
 .ws{display:grid;gap:4px}
@@ -68,25 +88,29 @@ kbd{font:500 12px var(--mono);background:var(--field);border:1px solid rgba(255,
 .ws label b{color:var(--t1)}
 input[type=range]{width:100%;accent-color:var(--accent)}
 #popover small{color:var(--t3)}
-#hint{position:absolute;bottom:calc(16px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);padding:8px 14px;color:var(--t2);font-size:13px;white-space:nowrap}
-/* tab menu: a horizontal strip with vertical pop-ups */
+/* tab menu */
 #menu{position:absolute;left:0;right:0;bottom:0;padding:40px 0 calc(14px + env(safe-area-inset-bottom));background:linear-gradient(rgba(14,14,16,0),rgba(14,14,16,.82) 45%);transform:translateY(105%);transition:transform .35s cubic-bezier(.3,1.25,.5,1)}
 #menu.open{transform:none}
 #menuhead{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:0 max(14px,env(safe-area-inset-left)) 10px;color:var(--t2);font-size:12.5px}
-#menuhead b{color:var(--t1);font-size:15px}
+#crumbs{display:flex;gap:6px;align-items:center;font-size:15px}
+#crumbs button{border:0;background:none;padding:0;color:var(--t2)}
+#crumbs button:last-child{color:var(--t1);font-weight:700}
 #strip{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px max(14px,env(safe-area-inset-left)) 6px;scrollbar-width:thin}
 .card{position:relative;flex:0 0 172px;scroll-snap-align:start;border:0;text-align:left;padding:0;border-radius:14px;background:var(--glass);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1);overflow:hidden;transition:transform .2s cubic-bezier(.3,1.4,.5,1)}
 .card svg{display:block;width:100%;height:92px;background:var(--pop)}
 .card b{display:block;padding:9px 12px 0;font-size:14px}
 .card span{display:block;padding:2px 12px 11px;color:var(--t2);font-size:12.5px;line-height:1.35;min-height:44px}
+.card i{position:absolute;top:8px;right:8px;font:500 11px var(--mono);font-style:normal;background:rgba(0,0,0,.45);border-radius:6px;padding:2px 6px;color:var(--t2)}
 .card[aria-expanded=true],.card:focus-visible{outline:0;box-shadow:inset 0 0 0 2px var(--mode);transform:translateY(-3px)}
-#sub{position:absolute;width:240px;padding:6px;display:grid;gap:2px;transform-origin:bottom center;animation:pop .25s cubic-bezier(.3,1.5,.5,1)}
+#sub{position:absolute;width:250px;padding:6px;display:grid;gap:2px;transform-origin:bottom center;animation:pop .25s cubic-bezier(.3,1.5,.5,1)}
 @keyframes pop{from{transform:scale(.85) translateY(10px);opacity:0}}
-#sub button{display:grid;grid-template-columns:40px 1fr;gap:10px;align-items:center;border:0;background:none;text-align:left;padding:6px;border-radius:9px}
+#sub button{display:grid;grid-template-columns:40px 1fr auto;gap:10px;align-items:center;border:0;background:none;text-align:left;padding:6px;border-radius:9px}
 #sub button:hover,#sub button:focus-visible{background:var(--sel);outline:0}
 #sub svg{width:40px;height:40px;border-radius:8px;background:var(--pop)}
 #sub small{display:block;color:var(--t3);font-size:12px}
-@media(max-width:600px){.card{flex-basis:140px}.card svg{height:72px}#popover{width:210px}#hint,#menuhead span+span{display:none}#bar .hbtn{padding:8px 11px}}
+#sub em{font-style:normal;color:var(--t3)}
+#sub .load{border-top:1px solid rgba(255,255,255,.08);border-radius:0 0 9px 9px;margin-top:4px;padding-top:10px}
+@media(max-width:600px){.card{flex-basis:140px}.card svg{height:72px}#popover{width:210px}#menuhead span+span{display:none}#bar .hbtn{padding:8px 11px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 
@@ -94,7 +118,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 
 <section id="start" aria-label="Start a new game">
   <h1>What's your idea?</h1>
-  <p class="lead">Begin with the thing you can already picture. Everything else (ground to drive on, sounds, screens) comes when you want it, from the Tab menu.</p>
+  <p class="lead">Begin with the thing you can already picture. Everything else (ground to drive on, a sky, sounds, screens) comes when you want it, from the Tab menu.</p>
   <div class="starts" id="starts"></div>
   <small>Draft for the Beverly overhaul (2026-12-02). Pictures are placeholders drawn for the mock-up.</small>
 </section>
@@ -109,14 +133,16 @@ input[type=range]{width:100%;accent-color:var(--accent)}
   <div id="bevmenu" class="dropdown glass" hidden style="left:12px"></div>
   <div id="modesmenu" class="dropdown glass" hidden></div>
   <div id="island" class="glass"></div>
+  <section id="tools" class="float glass" aria-label="Tools"><header title="Drag to move"></header><div class="body" id="toolbtns"></div></section>
+  <section id="options" class="float glass" hidden aria-label="Tool options"><header title="Drag to move; size from the corner"><span id="optname"></span></header><div class="body" id="optbody"></div></section>
   <div id="tags"></div>
   <div id="popover" class="glass" hidden></div>
-  <div id="hint" class="glass">Click a label to select it and see its noodles · <kbd>Tab</kbd> things to add</div>
   <div id="menu" aria-label="Tab menu">
-    <div id="menuhead"><b id="menutitle"></b><span><kbd>A</kbd><kbd>D</kbd> browse · <kbd>W</kbd>/<kbd>Enter</kbd> open · <kbd>Backspace</kbd> back · <kbd>1</kbd>–<kbd>9</kbd> mode</span></div>
+    <div id="menuhead"><div id="crumbs"></div><span><kbd>←</kbd> <kbd>→</kbd> browse · <kbd>↑</kbd> open · <kbd>↓</kbd> back · <kbd>Esc</kbd> close · <kbd>1</kbd>–<kbd>9</kbd> mode</span></div>
     <div id="strip"></div>
   </div>
   <div id="sub" class="glass" hidden></div>
+  <input type="file" id="loadfile" hidden>
 </div>
 
 <script>
@@ -140,76 +166,76 @@ const G = {
   pin: (c) => `<circle cx="50" cy="40" r="12" fill="none" stroke="${c}" stroke-width="4"/><circle cx="50" cy="40" r="4" fill="${c}"/><path d="M50 52v18" stroke="${c}" stroke-width="4"/>`,
   noodle: (c) => `<circle cx="22" cy="60" r="7" fill="${c}"/><circle cx="78" cy="28" r="7" fill="${c}"/><path d="M22 60C50 60 50 28 78 28" stroke="${c}" stroke-width="4" fill="none"/>`,
   house: (c) => `<path d="M20 44 50 20l30 24v26H20z" fill="${c}"/><rect x="44" y="52" width="12" height="18" fill="#0E0E10"/>`,
+  sun: (c) => `<circle cx="50" cy="46" r="16" fill="${c}"/>${[0, 45, 90, 135, 180, 225, 270, 315].map((a) => `<path d="M50 20v-8" stroke="${c}" stroke-width="4" stroke-linecap="round" transform="rotate(${a} 50 46)"/>`).join("")}`,
+  cloud: (c) => `<path d="M24 62a14 14 0 0 1 4-27 18 18 0 0 1 34-4 15 15 0 0 1 14 31z" fill="${c}"/>`,
+  folder: (c) => `<path d="M14 26h24l6 7h42v37H14z" fill="${c}" opacity=".85"/>`,
 };
 const thumb = (g, c, w = 100, h = 92) => `<svg viewBox="0 0 100 92" preserveAspectRatio="xMidYMid meet" width="${w}" height="${h}" aria-hidden="true">${G[g](c)}</svg>`;
 
-// ---------- Modes ----------
-// World is always there. Vehicles, Characters, Terrain, Interiors, Audio and Effects show as pills once the scene
-// has one; UI, Screens and Animatics are always at the top. Every mode is in the Modes dropdown.
-// [name, colour, accent, glyph, what it is, items: [name, glyph, description, [variants: [name, description, adds?]]]]
-const MODES = {
-  World: ["#FFD60A", "#8C7DFF", "hill", "The scene itself", [
-    ["Terrain system", "hill", "Hills, valleys and roads, in chunks with detail by distance. Solid to everything.", [["Rolling hills", "Ready for driving: gentle slopes, long views", "Terrain"], ["Off-road", "Bumps, ruts and steep climbs", "Terrain"], ["Flat track", "Wide and smooth for speed", "Terrain"], ["Mountain pass", "A winding climb", "Terrain"]]],
-    ["Vehicle", "car", "Something to drive.", [["Starter truck", "Change anything", "Vehicles"], ["Load a model", "GLB or DAE", "Vehicles"]]],
-    ["Character", "person", "Someone to play or meet.", [["Hero", "The player's own", "Characters"], ["Person", "Walks about", "Characters"]]],
-    ["Building", "house", "Rooms you can walk into.", [["Small house", "Two rooms and a door", "Interiors"], ["Garage", "Room for a vehicle", "Interiors"]]],
-    ["Shapes", "box", "Blocks to build with. They're colliders too.", [["Box", "Walls, floors, crates"], ["Ramp", "Slopes and kickers"], ["Stairs", "Steps between floors"]]],
-    ["Water", "wave", "Lakes, rivers and seas that move.", [["Lake", "Still water in a basin"], ["River", "Flows along a curve"], ["Ocean", "Waves to the horizon"]]],
-    ["Plants", "tree", "Grass, trees and rocks.", [["Grass", "A carpet that sways"], ["Trees", "Scatter along a curve"], ["Rocks", "Strewn about"]]],
-    ["Lights", "bulb", "Sun, lamps and spotlights.", [["Sun", "Time of day"], ["Lamp", "Glows all round"], ["Spot", "A cone of light"]]],
-    ["Sockets", "pin", "Points where things snap together.", [["Socket", "A pin with a type"], ["Snap rule", "What fits where"]]],
-    ["Noodles", "noodle", "Wire one thing to another.", [["Noodle", "Switch to lamp, button to door"], ["Timer", "Wait, then pass it on"]]],
-    ["Sound", "note", "Music and ambience.", [["Music", "A track for this place", "Audio"], ["Ambience", "Wind, birds, engines", "Audio"]]],
-    ["Effect", "flame", "Fire, smoke and sparks.", [["Campfire", "Small and steady", "Effects"], ["Dust", "Kicked up by wheels", "Effects"]]],
-  ]],
-  Vehicles: ["#C6FF1A", "#B34DFF", "car", "Driving things", [
-    ["Bodies", "car", "Your model, or a starter to change.", [["Load a model", "GLB or DAE"], ["Starter truck", "Change anything"]]],
-    ["Wheels", "pin", "On sockets; any number of axles.", [["Wheel", "Steers, drives, brakes"], ["Track", "For tanks and diggers"]]],
-    ["Lights", "bulb", "Headlights, brake, reverse, signals.", [["Headlight", "Throws a beam"], ["Brake light", "Tail light too"], ["Turn signal", "Blinks"]]],
-    ["Exhaust", "flame", "Puffs that follow the engine.", [["Pipe", "Points any way"]]],
-    ["Hinges", "door", "Doors, flaps and arms that move.", [["Door hinge", "Opens with O"], ["Flap", "Swings freely"]]],
-  ]],
-  Terrain: ["#7BD88F", "#FFB020", "hill", "The ground", [
-    ["Sculpt", "hill", "Raise, lower and smooth.", [["Raise", "Hills and mounds"], ["Smooth", "Soften what's there"], ["Flatten", "Make room for a building"]]],
-    ["Paint", "tree", "Grass, dirt, rock and snow.", [["Grass", "Grip: firm"], ["Mud", "Grip: loose"], ["Ice", "Grip: icy"]]],
-    ["Roads", "wave", "Lay a road along a curve.", [["Dirt road", "Rutted"], ["Tarmac", "Smooth and fast"]]],
-    ["Detail", "grid", "How far chunks load and how fine they are.", [["Driving", "Far view, coarse far off"], ["Walking", "Near view, fine detail"]]],
-  ]],
-  Characters: ["#FF6EB4", "#2BF0C8", "person", "People and creatures", [
-    ["Body", "person", "Shape, height and build.", [["Hero", "The player's own"], ["Crowd", "Many, varied"]]],
-    ["Outfits", "panel", "Clothes and gear on sockets.", [["Hat", "On the head socket"], ["Backpack", "On the back socket"]]],
-    ["Moves", "wave", "Walk, run, jump and climb.", [["Walk and run", "Speed and feel"], ["Jump", "Height and air control"]]],
-    ["Brains", "noodle", "What a character does on its own.", [["Wander", "Strolls about"], ["Follow", "Sticks with the player"]]],
-  ]],
-  Interiors: ["#B77BFF", "#D8FF4A", "house", "Rooms and buildings", [
-    ["Rooms", "house", "Walls, floors and ceilings.", [["Room", "Draw its outline"], ["Corridor", "Joins two rooms"]]],
-    ["Doors and switches", "door", "Things players open and press.", [["Door", "Swings on a hinge"], ["Wall switch", "Noodle it to a lamp"]]],
-    ["Furniture", "box", "Tables, shelves, beds.", [["Table", "Snaps to the floor"], ["Shelf", "Snaps to a wall"]]],
-  ]],
-  Audio: ["#19E0FF", "#FF7A59", "note", "Sound", [
-    ["Music", "note", "Tracks and when they play.", [["Track", "Loops or plays once"], ["Mood switch", "Calm to danger"]]],
-    ["Ambience", "wave", "Wind, birds, machines.", [["Zone", "Plays inside an area"]]],
-  ]],
-  Effects: ["#FF8A1F", "#1EA7FF", "flame", "Fire, smoke, sparks", [
-    ["Fire", "flame", "Flames, embers and heat.", [["Campfire", "Small and steady"], ["Blaze", "Spreads"]]],
-    ["Dust and smoke", "wave", "Puffs, plumes and trails.", [["Wheel dust", "Behind each wheel"], ["Plume", "Rises and fades"]]],
-  ]],
-  UI: ["#5C78FF", "#FFB020", "panel", "On-screen readouts", [
-    ["Bars", "panel", "Health, stamina, fuel.", [["Fuel gauge", "Follows the vehicle's charge"], ["Health bar", "Follows a value"]]],
-    ["Text", "panel", "Speed, scores and timers.", [["Speedometer", "km/h or mph"], ["Timer", "Counts down"]]],
-    ["Minimap", "hill", "A small map of the level.", [["Corner map", "Turns with you"]]],
-  ]],
-  Screens: ["#B77BFF", "#D8FF4A", "panel", "Title, pause, results", [
-    ["Title", "panel", "The first thing players see.", [["Title screen", "Start, settings, quit"]]],
-    ["Pause", "panel", "What Esc brings up.", [["Pause menu", "Resume, settings"]]],
-    ["Results", "panel", "Score and medals at the end.", [["Results", "Stars and times"]]],
-  ]],
-  Animatics: ["#E9E7E2", "#19D3C5", "film", "Shots and cutscenes", [
-    ["Shots", "film", "Camera shots for a scene.", [["Shot", "Where the camera looks"], ["Move", "Dolly or orbit"]]],
-    ["Dialogue", "panel", "Lines and who says them.", [["Line", "Text and voice"]]],
-  ]],
+// ---------- The library behind the Tab menu: folders and files ----------
+// On disk it is folders of files (Beverly's own starters, then the project's): Library/<Mode>/<folder>/<file>. The
+// strip shows a folder's contents; folder and file names become the cards; each file's thumbnail is rendered from the
+// file itself (here, glyphs). Every folder ends with "Load a ..." for a file from anywhere.
+const F = (n, g, d, load, kids) => ({ n, g, d, load, kids });
+const I = (n, d, act) => ({ n, d, act });
+const LIB = {
+  World: F("World", "hill", "", "", [
+    F("Ground", "hill", "Endless ground or a terrain system. Solid to everything.", "terrain", [
+      I("Endless ground", "Flat to the horizon", "ground"),
+      F("Terrain systems", "hill", "Chunks, detail by distance", "terrain", [I("Rolling hills", "Ready for driving: gentle slopes", "terrain"), I("Off-road", "Bumps, ruts, steep climbs", "terrain"), I("Flat track", "Wide and smooth for speed", "terrain"), I("Mountain pass", "A winding climb", "terrain")]),
+    ]),
+    F("Sky", "sun", "A sky with its sun and time of day, and clouds.", "sky", [
+      F("Skies", "sun", "Sun and time of day", "sky", [I("Clear day", "Noon, a bright sun", "sky"), I("Golden hour", "Low sun, long shadows", "sky"), I("Night", "Moon and stars", "sky")]),
+      F("Clouds", "cloud", "A cloud system over everything", "cloud set", [I("Fair weather", "A few puffy clouds", "clouds"), I("Overcast", "A grey lid", "clouds"), I("Storm", "Dark and low", "clouds")]),
+    ]),
+    F("Vehicles", "car", "Things to drive.", "vehicle", [I("Starter truck", "Change anything", "mode:Vehicles"), I("electric-truck.dae", "Your model", "mode:Vehicles")]),
+    F("Characters", "person", "People and creatures.", "character", [I("Hero", "The player's own", "mode:Characters"), I("Person", "Walks about", "mode:Characters")]),
+    F("Buildings", "house", "Rooms you can walk into.", "building", [I("Small house", "Two rooms and a door", "mode:Interiors"), I("Garage", "Room for a vehicle", "mode:Interiors")]),
+    F("Shapes", "box", "Blocks to build with; colliders too.", "shape", [I("Box", "Walls, floors, crates"), I("Ramp", "Slopes and kickers"), I("Stairs", "Steps between floors")]),
+    F("Water", "wave", "Lakes, rivers and seas.", "water body", [I("Lake", "Still water"), I("River", "Flows along a curve"), I("Ocean", "Waves to the horizon")]),
+    F("Plants", "tree", "Grass, trees and rocks.", "plant", [I("Grass", "A carpet that sways"), I("Trees", "Scatter along a curve"), I("Rocks", "Strewn about")]),
+    F("Sound", "note", "Music and ambience.", "sound", [I("Music", "A track for this place", "mode:Audio"), I("Ambience", "Wind, birds, engines", "mode:Audio")]),
+    F("Effects", "flame", "Fire, smoke and dust.", "effect", [I("Campfire", "Small and steady", "mode:Effects"), I("Wheel dust", "Kicked up by wheels", "mode:Effects")]),
+  ]),
+  Vehicles: F("Vehicles", "car", "", "", [
+    F("Bodies", "car", "Your model, or a starter.", "model", [I("Starter truck", "Change anything"), I("electric-truck.dae", "Your model")]),
+    F("Wheels", "pin", "On sockets; any number of axles.", "wheel", [I("Road wheel", "Steers, drives, brakes"), I("Off-road wheel", "Big tread"), I("Track", "For tanks and diggers")]),
+    F("Lights", "bulb", "Headlights, brake, reverse, signals.", "light", [I("Headlight", "Throws a beam"), I("Brake light", "Tail light too"), I("Turn signal", "Blinks")]),
+    F("Exhaust", "flame", "Puffs that follow the engine.", "exhaust", [I("Pipe", "Points any way")]),
+    F("Hinges", "door", "Doors, flaps and arms.", "hinge", [I("Door hinge", "Opens with O"), I("Flap", "Swings freely")]),
+  ]),
+  Terrain: F("Terrain", "hill", "", "", [
+    F("Sculpt", "hill", "Raise, lower and smooth (or the Brush).", "brush", [I("Raise", "Hills and mounds"), I("Smooth", "Soften what's there"), I("Flatten", "Room for a building")]),
+    F("Surfaces", "tree", "Grass, dirt, rock, ice: each with its grip.", "surface", [I("Grass", "Grip: firm"), I("Mud", "Grip: loose"), I("Ice", "Grip: icy")]),
+    F("Roads", "wave", "Laid along a curve (or the Pen).", "road", [I("Dirt road", "Rutted"), I("Tarmac", "Smooth and fast")]),
+    F("Detail", "grid", "How far chunks load and how fine they are.", "preset", [I("Driving", "Far view, coarse far off"), I("Walking", "Near view, fine detail")]),
+  ]),
+  Sky: F("Sky", "sun", "", "", [
+    F("Skies", "sun", "Sun and time of day.", "sky", [I("Clear day", "Noon, a bright sun", "sky"), I("Golden hour", "Low sun", "sky"), I("Night", "Moon and stars", "sky")]),
+    F("Clouds", "cloud", "Cloud systems.", "cloud set", [I("Fair weather", "A few puffy clouds", "clouds"), I("Overcast", "A grey lid", "clouds"), I("Storm", "Dark and low", "clouds")]),
+    F("Fog", "wave", "Haze toward the horizon.", "fog", [I("Morning mist", "Lifts by noon"), I("Dust haze", "Warm and dry")]),
+  ]),
+  Characters: F("Characters", "person", "", "", [
+    F("Bodies", "person", "Shape, height and build.", "character", [I("Hero", "The player's own"), I("Crowd", "Many, varied")]),
+    F("Outfits", "panel", "Clothes and gear on sockets.", "outfit", [I("Hat", "On the head socket"), I("Backpack", "On the back socket")]),
+    F("Brains", "noodle", "What a character does alone.", "brain", [I("Wander", "Strolls about"), I("Follow", "Sticks with the player")]),
+  ]),
+  Interiors: F("Interiors", "house", "", "", [
+    F("Rooms", "house", "Walls, floors and ceilings.", "room", [I("Room", "Draw its outline"), I("Corridor", "Joins two rooms")]),
+    F("Doors and switches", "door", "Things players open and press.", "door", [I("Door", "Swings on a hinge"), I("Wall switch", "Noodle it to a lamp")]),
+    F("Furniture", "box", "Tables, shelves, beds.", "furniture piece", [I("Table", "Snaps to the floor"), I("Shelf", "Snaps to a wall")]),
+  ]),
+  Audio: F("Audio", "note", "", "", [F("Music", "note", "Tracks and when they play.", "track", [I("Track", "Loops or plays once")]), F("Ambience", "wave", "Wind, birds, machines.", "sound", [I("Zone", "Plays inside an area")])]),
+  Effects: F("Effects", "flame", "", "", [F("Fire", "flame", "Flames and embers.", "effect", [I("Campfire", "Small and steady")]), F("Dust and smoke", "wave", "Puffs and trails.", "effect", [I("Wheel dust", "Behind each wheel")])]),
+  UI: F("UI", "panel", "", "", [F("Readouts", "panel", "Speed, fuel, health.", "readout", [I("Speedometer", "km/h or mph"), I("Charge gauge", "The vehicle's battery")]), F("Maps", "hill", "A small map of the level.", "map", [I("Corner map", "Turns with you")])]),
+  Screens: F("Screens", "panel", "", "", [F("Title", "panel", "The first thing players see.", "screen", [I("Title screen", "Start, settings, quit")]), F("Pause", "panel", "What Esc brings up.", "screen", [I("Pause menu", "Resume, settings")])]),
+  Animatics: F("Animatics", "film", "", "", [F("Shots", "film", "Camera shots.", "shot", [I("Shot", "Where the camera looks"), I("Move", "Dolly or orbit")])]),
 };
-const CONTENT = ["Vehicles", "Terrain", "Characters", "Interiors", "Audio", "Effects"], ALWAYS = ["UI", "Screens", "Animatics"];
+const MODES = { World: ["#FFD60A", "#8C7DFF", "The scene itself"], Vehicles: ["#C6FF1A", "#B34DFF", "Driving things"], Terrain: ["#7BD88F", "#FFB020", "The ground"],
+  Sky: ["#8FD3FF", "#FF7A59", "Sun, time and clouds"], Characters: ["#FF6EB4", "#2BF0C8", "People and creatures"], Interiors: ["#B77BFF", "#D8FF4A", "Rooms and buildings"],
+  Audio: ["#19E0FF", "#FF7A59", "Sound"], Effects: ["#FF8A1F", "#1EA7FF", "Fire, smoke, sparks"], UI: ["#5C78FF", "#FFB020", "On-screen readouts"],
+  Screens: ["#B77BFF", "#D8FF4A", "Title, pause, results"], Animatics: ["#E9E7E2", "#19D3C5", "Shots and cutscenes"] };
+const CONTENT = ["Vehicles", "Terrain", "Sky", "Characters", "Interiors", "Audio", "Effects"], ALWAYS = ["UI", "Screens", "Animatics"];
 
 // ---------- Starting points ----------
 const STARTS = [
@@ -222,84 +248,160 @@ $("starts").innerHTML = STARTS.map(([n, c, g, d, chips]) =>
   `<button class="start" style="--c:${c}" data-start="${n}">${thumb(g, c, "100%", 150)}<b>${n}</b><span>${d}</span>` +
   (chips.length ? `<span class="chips">${chips.map((x) => `<span role="button" tabindex="0" class="chip" data-where="${x}">${x}</span>`).join("")}</span>` : "") + `</button>`).join("");
 
-// ---------- The scene (placeholder art). Labels: [name, x, y, note]; noodles: [label, label] ----------
-const SKY = { "On land": ["#7fc4ff", "#d9f0ff", ["#4f9a4a", "#3f7f3d", "#2f6a33"]], "Underwater": ["#0b3a63", "#1c6e9a", ["#c8b27a", "#a8925e", "#7f6d45"]],
-  "In the sky": ["#ff9a6b", "#ffd6a8", ["#ffffff", "#f0e8ff", "#dcd2f5"]], "In space": ["#05060d", "#14162a", ["#9a9aa6", "#77778a", "#55556a"]] };
-let S = null;                                                  // the open scene: { start, where, terrain, modes, picked, mode }
-const hills = ([h1, h2, h3]) => `<path d="M0 560 260 430 520 520 820 400 1120 500 1400 420 1600 470V900H0z" fill="${h1}" opacity=".7"/>` +
-  `<path d="M0 650 340 560 700 640 1040 560 1400 640 1600 600V900H0z" fill="${h2}"/><path d="M0 730 400 690 800 720 1200 690 1600 720V900H0z" fill="${h3}"/>`;
-const sky = (a, b) => `<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="1600" height="900" fill="url(#sky)"/>`;
-function build() {
-  let s = "", tags = [], wires = [];
-  if (S.start === "Vehicle") {
-    s += sky("#86c8ff", "#e4f3ff");
-    if (S.terrain) { s += hills(SKY["On land"][2]); tags.push(["Terrain", 230, 600, S.terrain + " · solid"]); }
-    else {                                                     // endless ground: a grid running to the horizon
-      s += `<rect y="470" width="1600" height="430" fill="#c9cdd4"/><g stroke="#aeb3bc" stroke-width="2">` +
-        Array.from({ length: 41 }, (_, i) => `<path d="M800 470 ${(i - 20) * 220 + 800} 900"/>`).join("") +
-        [480, 495, 515, 545, 590, 660, 760, 900].map((y) => `<path d="M0 ${y}H1600"/>`).join("") + `</g>`;
-      tags.push(["Ground", 230, 800, "Endless · solid"]);
+// ---------- Settings beside a selected thing: [label, words, start] ----------
+const TIMES = ["Dawn", "Morning", "Noon", "Afternoon", "Sunset", "Night"];
+const SETS = {
+  sky: [["Time of day", TIMES, 2], ["Sun size", ["Small", "Normal", "Large"], 1], ["Day length", ["Frozen", "Slow", "Real time"], 0]],
+  clouds: [["Cover", ["Few", "Some", "Many", "Overcast"], 1], ["Height", ["Low", "Middle", "High"], 1], ["Wind", ["Still", "Breeze", "Gale"], 1]],
+  terrain: [["Hills", ["Gentle", "Rolling", "Steep"], 1], ["Detail", ["Driving", "Walking"], 0]],
+  any: [["Size", ["Small", "Medium", "Large"], 1], ["Colour", ["Cool", "Plain", "Warm"], 1]],
+};
+const setting = (id, k) => S.set[id]?.[k] ?? (SETS[id] || SETS.any)[k][2];
+
+// ---------- The scene (placeholder art) ----------
+// Things: id, name, note, label point, art, sockets, noodles. Nothing shows its label, sockets or noodles until it
+// (or the thing at the other end of a noodle) is selected; a new scene opens with nothing selected.
+const SKYC = { Dawn: ["#f6a07a", "#ffe2c4"], Morning: ["#7fc4ff", "#e4f3ff"], Noon: ["#4aa8ff", "#d6ecff"], Afternoon: ["#6fb4f0", "#ffeccc"], Sunset: ["#ff7a59", "#ffcf8a"], Night: ["#05060d", "#1b2140"] };
+const WHERE = { "On land": ["#4f9a4a", "#3f7f3d", "#2f6a33"], "Underwater": ["#c8b27a", "#a8925e", "#7f6d45"], "In the sky": ["#ffffff", "#f0e8ff", "#dcd2f5"], "In space": ["#9a9aa6", "#77778a", "#55556a"] };
+let S = null;
+const hillsArt = ([h1, h2, h3]) => `<path d="M0 560 260 430 520 520 820 400 1120 500 1400 420 1600 470V900H0z" fill="${h1}" opacity=".7"/><path d="M0 650 340 560 700 640 1040 560 1400 640 1600 600V900H0z" fill="${h2}"/><path d="M0 730 400 690 800 720 1200 690 1600 720V900H0z" fill="${h3}"/>`;
+function things() {
+  const T = [], outdoor = S.start === "Vehicle" || S.start === "Landscape";
+  if (outdoor) {
+    const t = S.sky ? TIMES[setting("sky", 0)] : null;
+    const [a, b] = S.start === "Landscape" && !S.sky ? { "On land": SKYC.Morning, "Underwater": ["#0b3a63", "#1c6e9a"], "In the sky": SKYC.Sunset, "In space": SKYC.Night }[S.where] : t ? SKYC[t] : ["#b9c6d4", "#e9edf2"];
+    let art = `<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="1600" height="900" fill="url(#sky)"/>`;
+    if (t === "Night" || S.where === "In space") for (let i = 0, r = 7; i < 110; i++) { r = r * 16807 % 2147483647; art += `<circle cx="${r % 1600}" cy="${(r >> 8) % 460}" r="${1 + r % 2}" fill="#fff" opacity=".7"/>`; }
+    if (S.sky) { const k = setting("sky", 0), x = 200 + k * 240, y = t === "Night" ? 140 : 420 - Math.sin(k / 4 * Math.PI) * 300, r = [40, 60, 85][setting("sky", 1)];
+      art += `<circle cx="${x}" cy="${y}" r="${r}" fill="${t === "Night" ? "#e8ecff" : t === "Sunset" || t === "Dawn" ? "#ffd08a" : "#fff6c8"}"/>`; }
+    T.push({ id: "sky", name: S.sky ? `Sky: ${S.sky}` : "Default sky", note: S.sky ? TIMES[setting("sky", 0)] : "Drop a sky from the Tab menu", at: [800, 160], art, set: S.sky ? "sky" : null });
+    if (S.clouds) {
+      const n = [3, 6, 10, 18][setting("clouds", 0)], y0 = [300, 220, 130][setting("clouds", 1)], grey = S.clouds === "Storm" || setting("clouds", 0) === 3;
+      let art = `<g id="cloudlayer" fill="${grey ? "#9aa1ad" : "#fff"}" opacity="${grey ? .95 : .9}">`;
+      for (let i = 0; i < n; i++) art += `<g transform="translate(${(i * 397) % 1800 - 100} ${y0 + (i * 53) % 110})"><ellipse rx="${90 + i % 3 * 40}" ry="28"/><ellipse cx="-40" cy="10" rx="60" ry="22"/><ellipse cx="50" cy="8" rx="70" ry="24"/></g>`;
+      T.push({ id: "clouds", name: `Clouds: ${S.clouds}`, note: ["Few", "Some", "Many", "Overcast"][setting("clouds", 0)], at: [800, y0 - 30], art: art + `</g>`, set: "clouds" });
     }
-    s += `<ellipse cx="800" cy="725" rx="360" ry="22" fill="#000" opacity=".18"/><g transform="translate(470 420)"><path d="M0 220h660v-90l-90-20-70-110H210l-90 110L0 130z" fill="#e8e8ea"/><path d="M230 20h110v90H160zM360 20h100l60 90H360z" fill="#9fc4e0" opacity=".8"/><circle cx="150" cy="230" r="70" fill="#121214" stroke="#555" stroke-width="10"/><circle cx="520" cy="230" r="70" fill="#121214" stroke="#555" stroke-width="10"/><rect x="0" y="140" width="26" height="22" rx="4" fill="#fff3b0"/><rect x="636" y="140" width="24" height="22" rx="4" fill="#ff2a1a"/></g>`;
-    tags.push(["Headlight", 483, 571, "Points forward"], ["Brake light", 1118, 571, "Tail light too"], ["Front wheel", 620, 650, "Steers · brakes"], ["Dash switch", 700, 500, "Turns the headlights on"]);
-    wires.push(["Dash switch", "Headlight"]);
-  } else if (S.start === "Landscape") {
-    const [a, b, h] = SKY[S.where];
-    s += sky(a, b);
-    if (S.where === "In space") { for (let i = 0, r = 7; i < 120; i++) { r = r * 16807 % 2147483647; s += `<circle cx="${r % 1600}" cy="${(r >> 8) % 520}" r="${1 + r % 2}" fill="#fff" opacity=".7"/>`; } s += `<circle cx="1260" cy="190" r="110" fill="#e96b4a"/>`; }
-    if (S.where === "In the sky") s += `<g fill="#fff" opacity=".85"><ellipse cx="300" cy="200" rx="160" ry="40"/><ellipse cx="1200" cy="140" rx="200" ry="44"/></g>`;
-    if (S.where === "On land") s += `<circle cx="1300" cy="160" r="70" fill="#fff6c8"/>`;
-    s += hills(h);
-    if (S.where === "Underwater") for (let i = 0; i < 9; i++) s += `<path d="M${180 + i * 150} 900q-30-120 10-240" stroke="#2f8a5a" stroke-width="12" fill="none" stroke-linecap="round"/>`;
-    if (S.where === "On land") for (let i = 0; i < 6; i++) s += `<g transform="translate(${980 + i * 70} ${600 + (i % 2) * 30})"><rect x="-6" y="0" width="12" height="60" fill="#6b4f36"/><circle cy="-10" r="${36 + i % 3 * 6}" fill="#2f7a3a"/></g>`;
-    s += `<g transform="translate(560 700)"><path d="M0 0V-90" stroke="#F3F3F1" stroke-width="5"/><path d="M0-90 50-75 0-60z" fill="#FFD60A"/></g><path d="M1180 640V540" stroke="#555" stroke-width="8"/><circle cx="1180" cy="525" r="20" fill="#ffe9a8"/><rect x="805" y="620" width="30" height="40" rx="4" fill="#666"/>`;
-    tags.push(["Spawn point", 560, 610, "Where the player starts"], ["Lever", 820, 620, "Pull it to light the lamp"], ["Lamp", 1180, 505, "Sits on a lamp socket"], ["Terrain", 300, 720, S.where + " · solid"]);
-    wires.push(["Lever", "Lamp"]);
-  } else if (S.start === "Character") {
-    s += `<rect width="1600" height="900" fill="#1d1620"/><ellipse cx="800" cy="760" rx="300" ry="60" fill="#2b2230" stroke="#FF6EB4" stroke-opacity=".4" stroke-width="3"/>`;
-    s += `<g transform="translate(800 330)"><circle r="70" fill="#f2c9a8"/><path d="M-110 420V150q0-80 110-80t110 80v270z" fill="#FF6EB4"/></g>`;
-    s += [[800, 250], [910, 560], [690, 470]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="12" fill="none" stroke="#2BF0C8" stroke-width="4"/>`).join("");
-    tags.push(["Head socket", 800, 238, "Hats, helmets"], ["Hand socket", 910, 548, "Tools, torches"], ["Back socket", 690, 458, "Packs, wings"], ["Hero", 800, 690, "Height: Average"]);
-  } else {
-    s += `<rect width="1600" height="900" fill="#2a2433"/><path d="M300 120h1000v520H300z" fill="#3a3346"/><path d="M0 900 300 640h1000l300 260z" fill="#4a3f38"/><path d="M0 0 300 120v520L0 900zM1600 0l-300 120v520l300 260z" fill="#332c3d"/>`;
-    s += `<rect x="640" y="340" width="150" height="300" rx="6" fill="#B77BFF"/><circle cx="765" cy="490" r="8" fill="#2a2433"/><path d="M1080 120v80" stroke="#888" stroke-width="4"/><circle cx="1080" cy="220" r="26" fill="#ffe9a8"/><rect x="445" y="400" width="30" height="44" rx="4" fill="#ddd"/>`;
-    tags.push(["Door", 715, 330, "Opens with E"], ["Wall switch", 460, 390, "Turns the lamp on"], ["Ceiling lamp", 1080, 190, "On when switched"], ["Room", 1300, 700, "Size: Small"]);
-    wires.push(["Wall switch", "Ceiling lamp"]);
   }
-  // Noodles show only while one of their ends is selected.
-  const at = (n) => tags.find((t) => t[0] === n), sel = S.picked;
-  for (const [a, b] of wires) {
-    if (sel !== a && sel !== b) continue;
-    const [, x1, y1] = at(a), [, x2, y2] = at(b);
-    s += `<path d="M${x1} ${y1}C${x1 + 160} ${y1} ${x2 - 160} ${y2} ${x2} ${y2}" stroke="#F3F3F1" stroke-width="6" fill="none" stroke-linecap="round"/>` +
-      [[x1, y1], [x2, y2]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="13" fill="#0E0E10" stroke="${MODES[S.mode][0]}" stroke-width="5"/>`).join("");
+  if (S.start === "Vehicle") {
+    if (S.terrain) T.push({ id: "terrain", name: `Terrain: ${S.terrain}`, note: "Chunked · solid", at: [230, 600], art: hillsArt(WHERE["On land"]), set: "terrain" });
+    else T.push({ id: "ground", name: "Endless ground", note: "Flat · solid", at: [230, 800], art: `<rect y="470" width="1600" height="430" fill="#c9cdd4"/><g stroke="#aeb3bc" stroke-width="2">` +
+      Array.from({ length: 41 }, (_, i) => `<path d="M800 470 ${(i - 20) * 220 + 800} 900"/>`).join("") + [480, 495, 515, 545, 590, 660, 760, 900].map((y) => `<path d="M0 ${y}H1600"/>`).join("") + `</g>` });
+    T.push({ id: "truck", name: "Truck", note: "Electric · 2 axles", at: [800, 420], sockets: [[483, 571], [1118, 571], [620, 650], [990, 650]],
+      art: `<ellipse cx="800" cy="725" rx="360" ry="22" fill="#000" opacity=".18"/><g transform="translate(470 420)"><path d="M0 220h660v-90l-90-20-70-110H210l-90 110L0 130z" fill="#e8e8ea"/><path d="M230 20h110v90H160zM360 20h100l60 90H360z" fill="#9fc4e0" opacity=".8"/><circle cx="150" cy="230" r="70" fill="#121214" stroke="#555" stroke-width="10"/><circle cx="520" cy="230" r="70" fill="#121214" stroke="#555" stroke-width="10"/></g>` });
+    T.push({ id: "head", name: "Headlight", note: "Points forward", at: [483, 571], art: `<rect x="470" y="560" width="26" height="22" rx="4" fill="#fff3b0"/>` });
+    T.push({ id: "brake", name: "Brake light", note: "Tail light too", at: [1118, 571], art: `<rect x="1106" y="560" width="24" height="22" rx="4" fill="#ff2a1a"/>` });
+    T.push({ id: "dash", name: "Dash switch", note: "Turns the headlights on", at: [700, 500], art: `<rect x="688" y="488" width="24" height="24" rx="5" fill="#555"/>`, wires: ["head"] });
+  } else if (S.start === "Landscape") {
+    let art = hillsArt(WHERE[S.where]);
+    if (S.where === "Underwater") for (let i = 0; i < 9; i++) art += `<path d="M${180 + i * 150} 900q-30-120 10-240" stroke="#2f8a5a" stroke-width="12" fill="none" stroke-linecap="round"/>`;
+    if (S.where === "On land") for (let i = 0; i < 6; i++) art += `<g transform="translate(${980 + i * 70} ${600 + (i % 2) * 30})"><rect x="-6" y="0" width="12" height="60" fill="#6b4f36"/><circle cy="-10" r="${36 + i % 3 * 6}" fill="#2f7a3a"/></g>`;
+    T.push({ id: "terrain", name: "Terrain", note: S.where + " · solid", at: [300, 720], art, set: "terrain" });
+    T.push({ id: "spawn", name: "Spawn point", note: "Where the player starts", at: [560, 610], art: `<g transform="translate(560 700)"><path d="M0 0V-90" stroke="#F3F3F1" stroke-width="5"/><path d="M0-90 50-75 0-60z" fill="#FFD60A"/></g>` });
+    T.push({ id: "lamp", name: "Lamp", note: "Sits on a lamp-post socket", at: [1180, 505], sockets: [[1180, 545]], art: `<path d="M1180 640V540" stroke="#555" stroke-width="8"/><circle cx="1180" cy="525" r="20" fill="#ffe9a8"/>` });
+    T.push({ id: "lever", name: "Lever", note: "Pull it to light the lamp", at: [820, 620], art: `<rect x="805" y="620" width="30" height="40" rx="4" fill="#666"/><path d="M820 625l14-26" stroke="#888" stroke-width="6"/>`, wires: ["lamp"] });
+  } else if (S.start === "Character") {
+    T.push({ id: "stage", name: "Turntable", note: "Spins the character", at: [1060, 760], art: `<rect width="1600" height="900" fill="#1d1620"/><ellipse cx="800" cy="760" rx="300" ry="60" fill="#2b2230" stroke="#FF6EB4" stroke-opacity=".4" stroke-width="3"/>` });
+    T.push({ id: "hero", name: "Hero", note: "Height: Average", at: [800, 240], sockets: [[800, 250], [910, 560], [690, 470]], art: `<g transform="translate(800 330)"><circle r="70" fill="#f2c9a8"/><path d="M-110 420V150q0-80 110-80t110 80v270z" fill="#FF6EB4"/></g>` });
+  } else {
+    T.push({ id: "room", name: "Room", note: "Size: Small", at: [1300, 700], art: `<rect width="1600" height="900" fill="#2a2433"/><path d="M300 120h1000v520H300z" fill="#3a3346"/><path d="M0 900 300 640h1000l300 260z" fill="#4a3f38"/><path d="M0 0 300 120v520L0 900zM1600 0l-300 120v520l300 260z" fill="#332c3d"/>` });
+    T.push({ id: "door", name: "Door", note: "Opens with E", at: [715, 330], art: `<rect x="640" y="340" width="150" height="300" rx="6" fill="#B77BFF"/><circle cx="765" cy="490" r="8" fill="#2a2433"/>` });
+    T.push({ id: "lamp", name: "Ceiling lamp", note: "On when switched", at: [1080, 190], sockets: [[1080, 120]], art: `<path d="M1080 120v80" stroke="#888" stroke-width="4"/><circle cx="1080" cy="220" r="26" fill="#ffe9a8"/>` });
+    T.push({ id: "switch", name: "Wall switch", note: "Turns the lamp on", at: [460, 390], art: `<rect x="445" y="400" width="30" height="44" rx="4" fill="#ddd"/>`, wires: ["lamp"] });
+  }
+  // a thing whose noodle ends at the selection is linked too
+  for (const t of T) t.linked = (t.wires || []).concat(T.filter((o) => (o.wires || []).includes(t.id)).map((o) => o.id));
+  return T;
+}
+let T = [];
+function build() {
+  T = things();
+  const sel = T.find((t) => t.id === S.picked), c = MODES[S.mode][0];
+  let s = T.map((t) => `<g data-obj="${t.id}">${t.art}</g>`).join("");
+  if (sel) {
+    for (const o of sel.linked) {                              // noodles from the selection
+      const [x1, y1] = sel.at, [x2, y2] = T.find((t) => t.id === o).at;
+      s += `<path d="M${x1} ${y1}C${x1 + 160} ${y1} ${x2 - 160} ${y2} ${x2} ${y2}" stroke="#F3F3F1" stroke-width="6" fill="none" stroke-linecap="round" pointer-events="none"/>` +
+        [[x1, y1], [x2, y2]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="13" fill="#0E0E10" stroke="${c}" stroke-width="5" pointer-events="none"/>`).join("");
+    }
+    for (const [x, y] of sel.sockets || []) s += `<g pointer-events="none"><circle cx="${x}" cy="${y}" r="14" fill="none" stroke="${c}" stroke-width="4"/><circle cx="${x}" cy="${y}" r="4" fill="${c}"/></g>`;
   }
   $("scene").innerHTML = s;
-  S.tags = tags; S.wires = wires;
   place();
 }
-// Labels live in the scene: placed in the SVG's own coordinates, so they stay on their things at any size.
 function place() {
   if (!S) return;
   const svg = $("scene"), m = svg.getScreenCTM(); if (!m) return;
-  const pt = svg.createSVGPoint(), at = (x, y) => { pt.x = x; pt.y = y; return pt.matrixTransform(m); };
-  const linked = (n) => S.wires.some((w) => w.includes(n));
-  $("tags").innerHTML = S.tags.map(([n, x, y]) => { const p = at(x, y);
-    return `<button class="tag glass${S.picked === n ? " sel" : ""}" data-tag="${n}" style="left:${p.x}px;top:${p.y}px">${n}${linked(n) ? " ⌁" : ""}</button>`; }).join("");
-  const pop = $("popover"), t = S.tags.find((x) => x[0] === S.picked);
-  if (!t) { pop.hidden = true; return; }
-  const p = at(t[1], t[2]), wire = S.wires.find((w) => w.includes(t[0]));
+  const pt = svg.createSVGPoint(), at = ([x, y]) => { pt.x = x; pt.y = y; return pt.matrixTransform(m); };
+  const sel = T.find((t) => t.id === S.picked), shown = sel ? [sel, ...sel.linked.map((id) => T.find((t) => t.id === id))] : [];
+  $("tags").innerHTML = shown.map((t) => { const p = at(t.at);
+    return `<div class="tag glass${t === sel ? " sel" : ""}" style="left:${p.x}px;top:${p.y}px">${t.name}</div>`; }).join("");
+  const pop = $("popover");
+  if (!sel) { pop.hidden = true; return; }
+  const p = at(sel.at), sets = sel.set ? SETS[sel.set] : SETS.any, id = sel.set || sel.id;
   pop.hidden = false;
-  pop.innerHTML = `<h3>${t[0]}<span>${t[3]}</span></h3>` + [["Size", ["Small", "Medium", "Large"], 1], ["Colour", ["Cool", "Plain", "Warm"], 2]]
-    .map(([l, w, v], k) => `<div class="ws"><label for="r${k}">${l}<b id="w${k}">${w[v]}</b></label><input id="r${k}" type="range" min="0" max="2" value="${v}" data-words="${w.join("|")}"></div>`).join("") +
-    `<small>${wire ? `Noodle: ${wire[0]} → ${wire[1]}. ` : ""}Settings sit next to the thing; Esc lets go.</small>`;
+  pop.innerHTML = `<h3>${sel.name}<span>${sel.note}</span></h3>` + (sel.id === "sky" && !S.sky ? "" : sets.map(([l, w], k) =>
+    `<div class="ws"><label for="r${k}">${l}<b id="w${k}">${w[setting(id, k)]}</b></label><input id="r${k}" type="range" min="0" max="${w.length - 1}" value="${setting(id, k)}" data-k="${k}" data-id="${id}"></div>`).join("")) +
+    `<small>${sel.linked.length ? `Noodled to ${sel.linked.map((o) => T.find((t) => t.id === o).name).join(", ")}. ` : ""}${sel.sockets ? `${sel.sockets.length} sockets shown. ` : ""}Esc or empty space lets go.</small>`;
   pop.style.left = Math.min(innerWidth - pop.offsetWidth - 14, Math.max(14, p.x + 24)) + "px";
   pop.style.top = Math.min(innerHeight - pop.offsetHeight - 14, Math.max(70, p.y + 10)) + "px";
 }
-function pick(n) { S.picked = n; build(); }
-$("tags").addEventListener("click", (e) => { const t = e.target.closest("[data-tag]"); if (t) pick(S.picked === t.dataset.tag ? null : t.dataset.tag); });
-$("popover").addEventListener("input", (e) => { const w = e.target.dataset.words.split("|"); $("w" + e.target.id.slice(1)).textContent = w[e.target.value]; });
+function pick(id) { S.picked = id; build(); }
+$("scene").addEventListener("click", (e) => { if (S.tool !== "select") return; const g = e.target.closest("[data-obj]"); pick(g && g.dataset.obj !== S.picked ? g.dataset.obj : null); });
+$("popover").addEventListener("input", (e) => {
+  const { id, k } = e.target.dataset; (S.set[id] ||= {})[k] = +e.target.value;
+  if (id === "sky" || id === "clouds" || id === "terrain") build(); else $("w" + k).textContent = (SETS[id] || SETS.any)[k][1][e.target.value];
+});
 new ResizeObserver(place).observe(document.body);
+// clouds drift with the wind (the one moving thing)
+let drift = 0, lastT = performance.now();
+(function tick(now) {
+  const g = $("cloudlayer"); drift += (now - lastT) / 1000 * (S?.clouds ? [0, 12, 45][setting("clouds", 2)] : 0); lastT = now;
+  if (g && !matchMedia("(prefers-reduced-motion: reduce)").matches) g.setAttribute("transform", `translate(${drift % 400} 0)`);
+  requestAnimationFrame(tick);
+})(lastT);
+
+// ---------- Floating windows: dragged by their header, sized from the corner, remembered between sessions ----------
+let layout = {};
+try { layout = JSON.parse(localStorage.getItem("beverly-draft-windows")) || {}; } catch {}
+const keepLayout = () => { try { localStorage.setItem("beverly-draft-windows", JSON.stringify(layout)); } catch {} };
+for (const win of document.querySelectorAll(".float")) {
+  const l = layout[win.id];
+  if (l) { Object.assign(win.style, { left: Math.min(l.x, innerWidth - 60) + "px", top: Math.min(l.y, innerHeight - 40) + "px" }); if (l.w) Object.assign(win.style, { width: l.w + "px", height: l.h + "px" }); }
+  const head = win.querySelector("header");
+  head.addEventListener("pointerdown", (e) => {
+    const r = win.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top; head.setPointerCapture(e.pointerId);
+    const move = (ev) => { win.style.left = Math.max(0, Math.min(innerWidth - 60, ev.clientX - dx)) + "px"; win.style.top = Math.max(0, Math.min(innerHeight - 40, ev.clientY - dy)) + "px"; };
+    const up = () => { head.removeEventListener("pointermove", move); head.removeEventListener("pointerup", up);
+      layout[win.id] = { ...layout[win.id], x: win.offsetLeft, y: win.offsetTop }; keepLayout(); };
+    head.addEventListener("pointermove", move); head.addEventListener("pointerup", up);
+  });
+  if (getComputedStyle(win).resize !== "none") new ResizeObserver(() => {
+    if (win.offsetParent && win.offsetWidth) { layout[win.id] = { ...layout[win.id], x: win.offsetLeft, y: win.offsetTop, w: win.offsetWidth, h: win.offsetHeight }; keepLayout(); }
+  }).observe(win);
+}
+
+// ---------- Tools: Select (V), Pen (P), Brush (B); the options window follows the tool and the mode ----------
+const TOOLS = [["select", "Select", "V", `<path d="M6 3l13 7-6 2-2 6z" fill="currentColor"/>`], ["pen", "Pen", "P", `<path d="M4 20l3-8 9-9 5 5-9 9zM7 12l5 5" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/>`],
+  ["brush", "Brush", "B", `<path d="M14 4l6 6-7 7-6-6zM7 11c-3 1-4 4-4 9 5 0 8-1 9-4" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round"/>`]];
+$("toolbtns").innerHTML = TOOLS.map(([id, n, k, svg]) => `<button class="tool" data-tool="${id}" title="${n} (${k})"><svg viewBox="0 0 24 24">${svg}</svg><kbd>${k}</kbd></button>`).join("");
+const OPT = {
+  select: () => [["Picks", ["Things", "Sockets", "Noodles"]], ["Snap", ["Off", "Grid", "Sockets"]]],
+  pen: (m) => [["Draws", { Terrain: ["Road", "River", "Cliff edge"], Vehicles: ["Body panel", "Trim line"], Sky: ["Flight path"], Interiors: ["Wall", "Railing"] }[m] || ["Path", "Fence", "Row of trees"]], ["Width", ["Narrow", "Medium", "Wide"]]],
+  brush: (m) => [["Paints", { Terrain: ["Raise", "Lower", "Smooth", "Grass", "Mud"], Vehicles: ["Colour", "Dirt", "Decal"], Characters: ["Skin", "Fabric", "Hair"], Sky: ["Cloud", "Clear sky"] }[m] || ["Grass", "Flowers", "Rocks"]], ["Size", ["Small", "Medium", "Large"]], ["Strength", ["Soft", "Medium", "Hard"]]],
+};
+function setTool(t) {
+  S.tool = t;
+  document.querySelectorAll(".tool").forEach((b) => b.setAttribute("aria-pressed", b.dataset.tool === t));
+  const name = TOOLS.find((x) => x[0] === t)[1];
+  $("options").hidden = t === "select";                        // Select needs no options: the stage stays clean
+  $("optname").textContent = `${name} · ${S.mode}`;
+  $("optbody").innerHTML = `<h3>${name} <span>in ${S.mode}</span></h3>` + OPT[t](S.mode).map(([l, ws], k) =>
+    `<div class="ws"><label>${l}${l === "Size" ? ` <span><kbd>[</kbd> <kbd>]</kbd></span>` : ""}</label><div class="seg">${ws.map((w, i) => `<button aria-pressed="${i === 0}" data-row="${k}">${w}</button>`).join("")}</div></div>`).join("") +
+    (t === "select" ? `<small style="color:var(--t3)">Click a thing to see its label, sockets and noodles.</small>` : `<small style="color:var(--t3)">Drag in the scene to ${t === "pen" ? "draw" : "paint"}.</small>`);
+  if (t !== "select" && S.picked) pick(null);
+}
+$("toolbtns").addEventListener("click", (e) => { const b = e.target.closest("[data-tool]"); if (b) setTool(b.dataset.tool); });
+$("optbody").addEventListener("click", (e) => { const b = e.target.closest(".seg button"); if (!b) return; b.parentNode.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === b)); });
 
 // ---------- Top bar: Beverly menu, Modes dropdown, pills ----------
 const pillModes = () => ["World", ...CONTENT.filter((m) => S.modes.includes(m)), ...ALWAYS];
@@ -308,28 +410,24 @@ function showBar() {
     `<button class="pill" role="tab" style="--mc:${MODES[m][0]}" data-mode="${m}" aria-pressed="${m === S.mode}"><span class="n">${i + 1}</span>${m}</button>`).join("");
 }
 function setMode(m) {
-  S.mode = m; const [c, a] = MODES[m];
-  document.documentElement.style.setProperty("--mode", c); document.documentElement.style.setProperty("--accent", a);
-  $("menutitle").textContent = `${m}: things to add`;
-  $("strip").innerHTML = MODES[m][4].map(([name, g, d], k) => `<button class="card" data-card="${k}" aria-expanded="false">${thumb(g, c, "100%", 92)}<b>${name}</b><span>${d}</span></button>`).join("");
-  $("strip").scrollTo({ left: 0 }); closeSub(); showBar(); build();
+  S.mode = m; S.path = [];
+  document.documentElement.style.setProperty("--mode", MODES[m][0]); document.documentElement.style.setProperty("--accent", MODES[m][1]);
+  showStrip(); showBar(); setTool(S.tool); build();
 }
-function addMode(m) { if (CONTENT.includes(m) && !S.modes.includes(m)) S.modes.push(m); }
+function addMode(m) { if (CONTENT.includes(m) && !S.modes.includes(m)) { S.modes.push(m); showBar(); } }
 const drops = { bev: "bevmenu", modesbtn: "modesmenu" };
 let saved = null;
 try { saved = JSON.parse(localStorage.getItem("beverly-draft-save")); } catch {}
 function openDrop(id) {
   for (const k in drops) if (k !== id) $(drops[k]).hidden = true;
   const box = $(drops[id]); box.hidden = !box.hidden; if (box.hidden) return;
-  if (id === "bev") box.innerHTML = `<button data-do="new">New…</button>` +
-    (saved ? `<button data-do="open">Open recent<small>${saved.name}</small></button>` : "") +
-    `<button data-do="save">Save<small>Ctrl+S</small></button><button data-do="x">Settings</button><button data-do="x">Quit</button>`;
+  if (id === "bev") box.innerHTML = `<button data-do="new">New…</button>` + (saved ? `<button data-do="open">Open recent<small>${saved.name}</small></button>` : "") +
+    `<button data-do="save">Save<small>Ctrl+S</small></button><button data-do="forget">Reset window layout</button><button data-do="x">Quit</button>`;
   else {
-    const r = $("modesbtn").getBoundingClientRect(); box.style.left = r.left + "px";
-    const row = (m) => `<button data-mode="${m}"><span><span class="dot" style="--c:${MODES[m][0]}"></span>${m}</span><small>${MODES[m][3]}</small></button>`;
-    box.innerHTML = `<h4>In this scene</h4>${["World", ...CONTENT.filter((m) => S.modes.includes(m))].map(row).join("")}` +
-      (CONTENT.some((m) => !S.modes.includes(m)) ? `<h4>Add to the scene</h4>${CONTENT.filter((m) => !S.modes.includes(m)).map(row).join("")}` : "") +
-      `<h4>Always</h4>${ALWAYS.map(row).join("")}`;
+    box.style.left = $("modesbtn").getBoundingClientRect().left + "px";
+    const row = (m) => `<button data-mode="${m}"><span><span class="dot" style="--c:${MODES[m][0]}"></span>${m}</span><small>${MODES[m][2]}</small></button>`;
+    const inScene = CONTENT.filter((m) => S.modes.includes(m)), rest = CONTENT.filter((m) => !S.modes.includes(m));
+    box.innerHTML = `<h4>In this scene</h4>${["World", ...inScene].map(row).join("")}` + (rest.length ? `<h4>Add to the scene</h4>${rest.map(row).join("")}` : "") + `<h4>Always</h4>${ALWAYS.map(row).join("")}`;
   }
   box.querySelector("button")?.focus();
 }
@@ -337,90 +435,118 @@ for (const id in drops) $(id).addEventListener("click", () => openDrop(id));
 function closeDrops() { for (const k in drops) $(drops[k]).hidden = true; }
 $("pills").addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (b) { setMode(b.dataset.mode); island(`${b.dataset.mode} mode`); } });
 $("modesmenu").addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (!b) return;
-  const m = b.dataset.mode, was = S.modes.includes(m); addMode(m); setMode(m); closeDrops();
-  island(CONTENT.includes(m) && !was ? `${m} added to the scene` : `${m} mode`); });
+  const m = b.dataset.mode, was = S.modes.includes(m); addMode(m); setMode(m); closeDrops(); island(CONTENT.includes(m) && !was ? `${m} added to the scene` : `${m} mode`); });
 $("bevmenu").addEventListener("click", (e) => { const b = e.target.closest("[data-do]"); if (!b) return; closeDrops();
   const d = b.dataset.do;
-  if (d === "new") goStart();
-  else if (d === "save") save();
-  else if (d === "open") open(saved);
+  if (d === "new") goStart(); else if (d === "save") save(); else if (d === "open") open(saved);
+  else if (d === "forget") { layout = {}; keepLayout(); for (const w of document.querySelectorAll(".float")) w.removeAttribute("style"); island("Windows back where they started"); }
   else island("Not in the mock-up"); });
 function save() {
-  saved = { name: `${S.start === "Landscape" ? S.where : S.start} scene`, ...S, tags: undefined, wires: undefined };
+  saved = { name: `${S.start === "Landscape" ? S.where : S.start} scene`, ...S };
   try { localStorage.setItem("beverly-draft-save", JSON.stringify(saved)); } catch {}
-  island(S.picked ? `Saved, with ${S.picked} selected` : "Saved");
+  island(S.picked ? `Saved, with ${T.find((t) => t.id === S.picked).name} selected` : "Saved");
 }
-function island(text) { const el = $("island"); el.textContent = text; el.classList.add("on"); clearTimeout(island.t); island.t = setTimeout(() => el.classList.remove("on"), 1900); }
+function island(text) { const el = $("island"); el.textContent = text; el.classList.add("on"); clearTimeout(island.t); island.t = setTimeout(() => el.classList.remove("on"), 2000); }
 
-// ---------- Tab menu: A / D browse, W / Enter open, W / S choose, Enter place, Backspace back, 1–9 mode ----------
+// ---------- Tab menu: the current folder as a strip; a card pops up its contents ----------
 let menuOpen = false, openCard = null;
+const folder = () => S.path.reduce((f, i) => f.kids[i], LIB[S.mode]);
+const count = (f) => f.kids ? f.kids.length : 0;
+function showStrip() {
+  const f = folder(), c = MODES[S.mode][0];
+  $("crumbs").innerHTML = [LIB[S.mode], ...S.path.map((_, i) => S.path.slice(0, i + 1).reduce((x, k) => x.kids[k], LIB[S.mode]))]
+    .map((x, i) => `${i ? "<span>›</span>" : ""}<button data-up="${i}">${x.n}</button>`).join("");
+  $("strip").innerHTML = f.kids.map((k, i) => `<button class="card" data-card="${i}" aria-expanded="false">${thumb(k.g || f.g, c, "100%", 92)}${k.kids ? `<i>${count(k)}</i>` : ""}<b>${k.n}</b><span>${k.d}</span></button>`).join("");
+  $("strip").scrollTo({ left: 0 }); closeSub();
+}
 function toggleMenu(on = !menuOpen) {
-  menuOpen = on; $("menu").classList.toggle("open", on); $("hint").hidden = on; closeDrops();
+  menuOpen = on; $("menu").classList.toggle("open", on); closeDrops();
   $("menubtn").textContent = on ? "Close menu" : "Tab menu";
   if (on) $("strip").querySelector(".card")?.focus({ preventScroll: true }); else { closeSub(); document.activeElement?.blur(); }
 }
 function closeSub() { $("sub").hidden = true; openCard = null; document.querySelectorAll(".card").forEach((c) => c.setAttribute("aria-expanded", false)); }
 function openSub(k) {
+  const item = folder().kids[k];
+  if (!item.kids) return use(item);                            // a file in the strip is placed at once
   if (openCard === k) return closeSub();
   closeSub(); openCard = k;
-  const card = $("strip").querySelector(`[data-card="${k}"]`), [, g, , variants] = MODES[S.mode][4][k], c = MODES[S.mode][0];
+  const card = $("strip").querySelector(`[data-card="${k}"]`), c = MODES[S.mode][0];
   card.setAttribute("aria-expanded", true);
   const sub = $("sub"); sub.hidden = false;
-  sub.innerHTML = variants.map(([v, d], i) => `<button data-v="${i}">${thumb(g, c, 40, 40)}<span>${v}<small>${d}</small></span></button>`).join("");
+  sub.innerHTML = item.kids.map((x, i) => `<button data-v="${i}">${thumb(x.kids ? "folder" : x.g || item.g, c, 40, 40)}<span>${x.n}<small>${x.d}</small></span>${x.kids ? `<em>›</em>` : ""}</button>`).join("") +
+    `<button class="load" data-load="1">${thumb("folder", "#8E8E95", 40, 40)}<span>Load a ${item.load}…<small>From a file anywhere</small></span></button>`;
   const r = card.getBoundingClientRect();
   sub.style.left = Math.min(innerWidth - sub.offsetWidth - 10, Math.max(10, r.left + r.width / 2 - sub.offsetWidth / 2)) + "px";
   sub.style.top = r.top - sub.offsetHeight - 10 + "px";
   sub.querySelector("button").focus({ preventScroll: true });
 }
-function choose(i) {
-  const [item, , , variants] = MODES[S.mode][4][openCard], [v, , adds] = variants[i];
-  if (adds === "Terrain") S.terrain = v;
-  if (adds) { addMode(adds); showBar(); }
+function use(x) {
+  const [kind, arg] = (x.act || "").split(":");
+  if (kind === "terrain") { S.terrain = x.n; addMode("Terrain"); }
+  if (kind === "ground") S.terrain = null;
+  if (kind === "sky") { S.sky = x.n; (S.set.sky ||= {})[0] = { "Clear day": 2, "Golden hour": 4, "Night": 5 }[x.n]; addMode("Sky"); }
+  if (kind === "clouds") { S.clouds = x.n; (S.set.clouds ||= {})[0] = { "Fair weather": 1, "Overcast": 3, "Storm": 3 }[x.n]; addMode("Sky"); }
+  if (kind === "mode") addMode(arg);
   toggleMenu(false); build();
-  island(adds === "Terrain" ? `Terrain added: ${v}. Your vehicle drives on it.` : adds ? `${item} added · ${adds} is now at the top` : `Placed ${v}: drag it into place`);
+  const outdoor = S.start === "Vehicle" || S.start === "Landscape";
+  island(kind === "terrain" ? `Terrain added: ${x.n}. Your vehicle drives on it.` : (kind === "sky" || kind === "clouds") && !outdoor ? `${x.n} shows through the windows` :
+    kind === "sky" ? `${x.n} sky: click it to set the sun and time` : kind === "clouds" ? `${x.n} clouds: click one to set cover and wind` : kind === "mode" ? `${x.n} added · ${arg} is now at the top` : `Placed ${x.n}: drag it into place`);
 }
 $("strip").addEventListener("click", (e) => { const b = e.target.closest("[data-card]"); if (b) openSub(+b.dataset.card); });
+$("crumbs").addEventListener("click", (e) => { const b = e.target.closest("[data-up]"); if (b) { S.path = S.path.slice(0, +b.dataset.up); showStrip(); } });
 $("strip").addEventListener("scroll", () => { if (!$("sub").contains(document.activeElement)) closeSub(); });
-$("sub").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (b) choose(+b.dataset.v); });
+$("sub").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.load) { $("loadfile").click(); return; }
+  const pi = openCard, x = folder().kids[pi].kids[+b.dataset.v]; closeSub();
+  if (x.kids) { S.path.push(pi, +b.dataset.v); showStrip(); $("strip").querySelector(".card")?.focus(); }   // a folder opens in the strip
+  else use(x);
+});
+$("loadfile").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) { toggleMenu(false); island(`Loaded ${f.name}: placed in front of you`); } });
 $("menubtn").addEventListener("click", () => toggleMenu());
 addEventListener("pointerdown", (e) => { if (!e.target.closest(".dropdown,.drop")) closeDrops(); });
+
+// ---------- Keys ----------
 addEventListener("keydown", (e) => {
   if ($("hud").hidden || e.target.type === "range") return;
-  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  if ((e.ctrlKey || e.metaKey) && k === "s") { e.preventDefault(); save(); return; }
+  const k = e.key;
+  if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === "s") { e.preventDefault(); save(); return; }
   if (k === "Tab") { e.preventDefault(); toggleMenu(); return; }
-  if (k === "Escape") { if (!$("sub").hidden) { const c = openCard; closeSub(); $("strip").querySelector(`[data-card="${c}"]`)?.focus(); } else if (menuOpen) toggleMenu(false); else if (S.picked) pick(null); else closeDrops(); return; }
-  if (!menuOpen) return;
+  if (!menuOpen) {
+    if (k === "Escape") { if (S.picked) pick(null); closeDrops(); }
+    const t = { v: "select", p: "pen", b: "brush" }[k.toLowerCase()];
+    if (t && !e.ctrlKey && !e.metaKey) setTool(t);
+    return;
+  }
   const modes = pillModes();
   if (/^[1-9]$/.test(k) && +k <= modes.length) { setMode(modes[+k - 1]); island(`${S.mode} mode`); $("strip").querySelector(".card")?.focus(); return; }
-  const inSub = !$("sub").hidden, subs = [...$("sub").querySelectorAll("button")], cards = [...document.querySelectorAll(".card")];
-  if (inSub) {
+  const cards = [...document.querySelectorAll(".card")], subs = [...$("sub").querySelectorAll("button")];
+  if (!$("sub").hidden) {                                      // in a pop-up: up and down through it, Enter picks, Esc back
     const at = subs.indexOf(document.activeElement);
-    if (k === "w" || k === "ArrowUp") { e.preventDefault(); subs[Math.max(0, at - 1)].focus(); }
-    else if (k === "s" || k === "ArrowDown") { e.preventDefault(); subs[Math.min(subs.length - 1, at + 1)].focus(); }
-    else if (k === "Enter") { e.preventDefault(); choose(Math.max(0, at)); }
-    else if (k === "Backspace" || k === "a" || k === "d") { e.preventDefault(); const c = openCard; closeSub(); cards[c]?.focus(); }
+    if (k === "ArrowUp") { e.preventDefault(); subs[Math.max(0, at - 1)].focus(); }
+    else if (k === "ArrowDown") { e.preventDefault(); if (at === subs.length - 1 || at < 0) { const c = openCard; closeSub(); cards[c]?.focus(); } else subs[at + 1].focus(); }
+    else if (k === "Escape" || k === "ArrowLeft" || k === "ArrowRight") { e.preventDefault(); const c = openCard; closeSub(); cards[c]?.focus(); }
     return;
   }
   const at = Math.max(0, cards.indexOf(document.activeElement));
-  if (k === "d" || k === "a" || k === "ArrowRight" || k === "ArrowLeft") {
+  if (k === "ArrowRight" || k === "ArrowLeft") {
     e.preventDefault();
-    const next = cards[Math.max(0, Math.min(cards.length - 1, at + (k === "d" || k === "ArrowRight" ? 1 : -1)))];
+    const next = cards[Math.max(0, Math.min(cards.length - 1, at + (k === "ArrowRight" ? 1 : -1)))];
     next.focus(); next.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
-  } else if (k === "w" || k === "ArrowUp" || k === "Enter") { e.preventDefault(); openSub(at); }
-  else if (k === "Backspace") { e.preventDefault(); toggleMenu(false); }
+  } else if (k === "ArrowUp" || k === "Enter") { e.preventDefault(); openSub(at); }
+  else if (k === "ArrowDown" || k === "Escape") { e.preventDefault(); if (S.path.length) { S.path.pop(); showStrip(); $("strip").querySelector(".card")?.focus(); } else toggleMenu(false); }
 });
 
 // ---------- Start, open ----------
 function open(state) {
   $("start").hidden = true; $("hud").hidden = false;
-  S = structuredClone(state); setMode(S.mode);
-  if (S.picked) island(`${S.name || "Scene"} opened with ${S.picked} selected`);
+  S = structuredClone(state); S.path = []; setMode(S.mode);
+  if (S.picked) island(`${S.name || "Scene"} opened with ${T.find((t) => t.id === S.picked)?.name} selected`);
 }
 function begin(start, where = "On land") {
   const modes = { Character: ["Characters"], Vehicle: ["Vehicles"], Landscape: ["Terrain"], Interior: ["Interiors"] }[start];
-  open({ start, where, terrain: null, modes, picked: null, mode: modes[0] });   // a new scene opens with nothing selected
-  island(start === "Landscape" ? `New landscape: ${where.toLowerCase()}` : start === "Vehicle" ? "New vehicle, on endless ground" : `New ${start.toLowerCase()}`);
+  open({ start, where, terrain: null, sky: null, clouds: null, set: {}, modes, picked: null, mode: modes[0], tool: "select" });   // nothing selected: a clean stage
+  island(start === "Landscape" ? `New landscape: ${where.toLowerCase()} · click anything to select it` : start === "Vehicle" ? "New vehicle, on endless ground · click anything to select it" : `New ${start.toLowerCase()} · click anything to select it`);
 }
 function goStart() { toggleMenu(false); closeDrops(); $("hud").hidden = true; $("start").hidden = false; }
 $("starts").addEventListener("click", (e) => {
