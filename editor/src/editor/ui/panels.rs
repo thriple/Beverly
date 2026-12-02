@@ -67,6 +67,8 @@ fn part_sections(ui: &mut Ui, ed: &mut Editor, p: &mut level::Part, model: bool,
         if sec == level::PART || (sec == level::MOVES && p.shape == Shape::PlayerStart) { continue; }
         // the player start, lights and cameras have no surface to tag
         if sec == level::TAGS { continue; }
+        // only a model can be a vehicle (its wheels come from the model's names)
+        if sec == crate::vehicle::VEHICLE && p.shape != Shape::Model { continue; }
         // a light or a camera: its settings in place of size and look (the cone for spots only)
         if sec == level::LOOK && p.shape.is_marker() { continue; }
         // a zone: its size, then its own settings and each layer in a group of its own

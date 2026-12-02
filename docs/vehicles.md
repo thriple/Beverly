@@ -606,6 +606,15 @@ The tab takes them over; each line says where it goes in Beverly.
 6. **Upgrades:** each game builds its own shop screen; Beverly gives the data, actions and readouts.
 7. **Building in games:** Gates of Heaven first, not scheduled.
 
+**2026-12-02 (user), for the track game:**
+
+8. **A Vehicle setting on a model part for now,** not the Vehicles tab: the vehicle's settings show beside it like any
+   part's; the full Vehicles mode (garage, kinds, topics) comes with the overhaul.
+9. **SketchUp models come in as GLB** through `tools/dae2glb.py` (names kept, reversed faces' normals turned round,
+   both-sides copies dropped); reading DAE in Beverly can come later.
+10. **Driving is a port of the prototype, not a new design** ("the setting and feel work well for me"): its settings
+    table, `effective()`, `control()`, `step()`, follow camera, lights and hinges, in `editor/src/vehicle/`.
+
 ## Sources
 
 - NVIDIA PhysX vehicles guide (raycast per suspension line, forces applied to one rigid body):

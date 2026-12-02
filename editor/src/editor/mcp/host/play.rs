@@ -44,6 +44,7 @@ pub struct Playing<'w, 's> {
     pub(super) asleep: Query<'w, 's, (&'static crate::physics::PartBody, Has<avian3d::prelude::Sleeping>)>,
     pub(super) blasts: MessageWriter<'w, crate::physics::Blast>,
     pub(super) pulls: MessageWriter<'w, crate::physics::Pull>,
+    pub(super) cars: Query<'w, 's, &'static crate::vehicle::drive::Driving>,
 }
 
 /// Start or stop test mode, or hold keys: returns when (on the real clock) to answer with the play state.
@@ -115,7 +116,13 @@ pub(super) fn play_state(ed: &Editor, pl: &Playing) -> Value {
     if ed.testing.is_none() || !pl.play.on { return json!({"testing": false}); }
     let p = &pl.play;
     let mut player = json!({"feet": settings::nums(&p.feet.to_array())});
-    if p.custom.is_none() {
+    if let Some(d) = p.driving.and_then(|id| pl.cars.iter().find(|d| d.part == id)) {
+        // driving a vehicle (`vehicle/drive.rs`)
+        let name = ed.level.get(d.part).map_or(String::new(), |q| q.name.clone());
+        player["driving"] = json!({"id": d.part, "name": name, "speed_kmh": settings::num((d.speed * 3.6 * 10.0).round() / 10.0), "power": format!("{:?}", d.power),
+            "braking": d.braking, "reversing": d.reversing, "handbrake": d.handbrake, "airborne": d.air, "steer_deg": settings::num((d.steer.to_degrees() * 10.0).round() / 10.0),
+            "wheels_on_ground": d.wheels.iter().filter(|w| w.contact).count()});
+    } else if p.custom.is_none() {
         let w = &p.walker;
         player["velocity"] = settings::nums(&w.vel.to_array());
         player["on_ground"] = json!(w.ground);

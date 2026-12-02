@@ -23,12 +23,12 @@ pub fn part_transform(p: &Part) -> Transform { Transform { translation: Vec3::fr
 
 /// Every part's triangles: the basic shapes' unit-box ones, and each loaded model's.
 /// `ground`: the level has the endless ground at y = 0 (rays meet it); off for a level with no ground.
-pub struct Geometry { pub shapes: HashMap<Shape, Tris>, pub models: HashMap<String, Arc<Tris>>, pub ground: bool }
+pub struct Geometry { pub shapes: HashMap<Shape, Tris>, pub models: HashMap<String, Arc<Tris>>, pub ground: bool, pub pieces: HashMap<String, Arc<Vec<crate::models::PieceInfo>>> }
 
 impl Default for Geometry {
     fn default() -> Self {
         let shapes = Shape::built().map(|s| (s, shapes::build(s))).collect();
-        Self { shapes, models: HashMap::new(), ground: true }
+        Self { shapes, models: HashMap::new(), ground: true, pieces: HashMap::new() }
     }
 }
 
@@ -43,6 +43,9 @@ impl Geometry {
     pub fn sync_models(&mut self, lib: &ModelLib) {
         for (k, g) in lib.all_geo() {
             if !self.models.contains_key(k) { self.models.insert(k.clone(), g.clone()); }
+        }
+        for (k, g) in lib.all_info() {
+            if !self.pieces.contains_key(k) { self.pieces.insert(k.clone(), g.clone()); }
         }
     }
     /// The box around a part in its own space (unit box for shapes, the model's bounds for models).

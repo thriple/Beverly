@@ -196,6 +196,10 @@ pub struct Part {
     /// The pen curve whose scatter made this part (`curve.rs`, `pen.rs`): it is made again when the curve changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scatter: Option<u64>,
+    /// A model part that is a vehicle: how it drives (`vehicle/`). Its wheels and lights come from the model's names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[reflect(@Setting::optional("Vehicle", "Not a vehicle", "A vehicle").section(crate::vehicle::VEHICLE).help("A model with wheels (named wheel, tyre or tire) can be driven in play"))]
+    pub vehicle: Option<crate::vehicle::Vehicle>,
     /// Its sockets: named attachment frames other parts snap onto (see `level/socket.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sockets: Vec<Socket>,
@@ -214,7 +218,7 @@ impl Part {
             camera: shape.is_camera().then(Camera::default),
             sound: (shape == Shape::Sound).then(Speaker::default),
             zone: (shape == Shape::Zone).then(Zone::default),
-            sounds: vec![], sounds_like: None, strokes: vec![], parent: None, scatter: None, sockets: vec![],
+            sounds: vec![], sounds_like: None, strokes: vec![], parent: None, scatter: None, sockets: vec![], vehicle: None,
         }
     }
 

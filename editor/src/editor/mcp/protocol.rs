@@ -592,7 +592,7 @@ pub fn tools() -> Value {
         {
             "name": "get_play",
             "title": "Play state",
-            "description": "While testing: the player (feet, and for the built-in walker its velocity, whether it stands on something, which way it faces and the part it stands on with that part's surface tags; the Zone parts it is in, and gravity there as a share of the level's), where every moving part is now, and every loose part (where it is, how far it has moved, whether it is asleep: at rest until something touches it).",
+            "description": "While driving a vehicle (a model part with Vehicle and Player drives on), player.driving gives its name, speed in km/h, power (Off, Accessory, Starting, On), steering in degrees, whether it is braking, reversing, on the handbrake or in the air, and how many wheels touch the ground; press_keys drives it (Forward, Back, Left, Right, Jump for the handbrake, F to switch it on: tap twice). While testing: the player (feet, and for the built-in walker its velocity, whether it stands on something, which way it faces and the part it stands on with that part's surface tags; the Zone parts it is in, and gravity there as a share of the level's), where every moving part is now, and every loose part (where it is, how far it has moved, whether it is asleep: at rest until something touches it).",
             "inputSchema": none,
         },
         {
