@@ -18,6 +18,7 @@ mod text;
 mod vector;
 mod camera;
 mod light;
+mod sockets;
 mod texture;
 pub(crate) mod mcp;
 pub(crate) mod theme;
@@ -150,6 +151,11 @@ pub struct Editor {
     /// The selected light's handle being dragged, and the one under the pointer.
     pub light_drag: Option<light::Grip>,
     pub light_hot: Option<light::Grip>,
+    /// A socket's pin being dragged onto another part's (see `sockets.rs`), the pin under the pointer, and Add a
+    /// socket waiting for its click on the part.
+    pub socket_drag: Option<sockets::SocketDrag>,
+    pub socket_hot: Option<String>,
+    pub socket_adding: bool,
     /// Looking through a camera part (L).
     pub looking: Option<camera::Looking>,
     pub camera_drag: bool,
@@ -284,6 +290,9 @@ impl Editor {
             hover_handle: None,
             light_drag: None,
             light_hot: None,
+            socket_drag: None,
+            socket_hot: None,
+            socket_adding: false,
             looking: None,
             camera_drag: false,
             camera_hot: false,

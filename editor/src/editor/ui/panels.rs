@@ -136,6 +136,33 @@ fn part_sections(ui: &mut Ui, ed: &mut Editor, p: &mut level::Part, model: bool,
             for q in ed.level.parts.iter().filter(|q| q.id != p.id && !below.contains(&q.id)) { ui.selectable_value(&mut p.parent, Some(q.id), &q.name); }
         }).response.tip("The part it is attached to: when that one moves or turns, this one goes with it");
     });
+    socket_group(ui, ed, p);
+}
+
+/// The part's sockets (`level/socket.rs`): each one's name, what fits it and what is on it; Add a socket waits for a
+/// click on the part. Their pins are in the view: drag one onto another part's pin to snap the part there.
+fn socket_group(ui: &mut Ui, ed: &mut Editor, p: &mut level::Part) {
+    column(ui, 250.0, "SOCKETS", |ui| {
+        let mut remove = None;
+        for i in 0..p.sockets.len() {
+            let on = ed.level.joined(p.id, &p.sockets[i].name).and_then(|(q, t)| Some(format!("On it: {} · {t}", ed.level.get(q)?.name)));
+            ui.push_id(("socket", i), |ui| {
+                let s = &mut p.sockets[i];
+                let w = ui.available_width();
+                theme::text_input(ui, &mut s.name, "Name", Some("pin"), w).tip("Its name: a wheel, a seat, a light, a crate's place…");
+                let mut none = false;
+                settings::row(ui, "", "Fits", "What snaps onto it: a socket of the same type (wheel, crate, seat…); empty, anything", !s.kind.is_empty(), &mut none, |ui| { let w = ui.available_width(); theme::text_input(ui, &mut s.kind, "anything", None, w) });
+                if none { s.kind.clear(); }
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(on.unwrap_or_else(|| "Free".into())).color(MUTED));
+                    if theme::quiet_button(ui, "Remove").tip("Take this socket away (what is on it stays where it is)").clicked() { remove = Some(i); }
+                });
+            });
+        }
+        if let Some(i) = remove { p.sockets.remove(i); }
+        let label = if ed.socket_adding { "Click on the part…" } else { "+ Add a socket" };
+        if theme::quiet_button(ui, label).tip("Then click on the part where it goes: it faces out of the surface there").clicked() { ed.socket_adding = !ed.socket_adding; }
+    });
 }
 
 /// Parts in the order of a tree: each followed by the parts attached to it (those that are in the list), with how far in

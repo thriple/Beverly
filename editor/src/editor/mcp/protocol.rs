@@ -250,6 +250,41 @@ pub fn tools() -> Value {
             "inputSchema": part,
         },
         {
+            "name": "add_socket",
+            "title": "Add a socket to a part",
+            "description": "Put a socket (a named attachment point, shown as a pin) on a part: other parts snap onto it by a socket of their own (snap_socket), meeting it face to face, and are then attached to it. position is in the world, on the part's surface; out is the way it faces (default straight up), pointing out of the part. type says what fits: a socket of the same type (wheel, crate, seat...), or any socket when either has none. It stays on its face when the part is resized. get_part lists a part's sockets, where they are and what is on each.",
+            "inputSchema": {"type": "object", "properties": {
+                "part": {"type": ["integer", "string"], "description": "The part, by id or name."},
+                "position": {"type": "array", "items": {"type": "number"}, "description": "[x, y, z] in the world."},
+                "out": {"type": "array", "items": {"type": "number"}, "description": "[x, y, z]: the way it faces. Default [0, 1, 0]."},
+                "socket": {"type": "string", "description": "Its name (default Socket 1, Socket 2...)."},
+                "type": {"type": "string", "description": "What fits it (empty: anything)."}
+            }, "required": ["part", "position"]},
+        },
+        {
+            "name": "change_socket",
+            "title": "Change a socket",
+            "description": "Change a part's socket: its type, its name (rename), where it is (position, in the world) or which way it faces (out).",
+            "inputSchema": {"type": "object", "properties": {
+                "part": {"type": ["integer", "string"]}, "socket": {"type": "string"}, "rename": {"type": "string"}, "type": {"type": "string"},
+                "position": {"type": "array", "items": {"type": "number"}}, "out": {"type": "array", "items": {"type": "number"}}
+            }, "required": ["part", "socket"]},
+        },
+        {
+            "name": "remove_socket",
+            "title": "Remove a socket",
+            "description": "Take a socket off a part (a part snapped onto it stays where it is, still attached).",
+            "inputSchema": {"type": "object", "properties": {"part": {"type": ["integer", "string"]}, "socket": {"type": "string"}}, "required": ["part", "socket"]},
+        },
+        {
+            "name": "snap_socket",
+            "title": "Snap a part onto a socket",
+            "description": "Move part `part` so its socket `socket` meets part `to`'s socket `to_socket` face to face, and attach it to `to` (it goes where that part goes), as dragging one pin onto another does. Only its position, turn and parent change. Refused, saying why, when the types don't fit, that socket already has another part on it, or `to` is attached to `part`.",
+            "inputSchema": {"type": "object", "properties": {
+                "part": {"type": ["integer", "string"]}, "socket": {"type": "string"}, "to": {"type": ["integer", "string"]}, "to_socket": {"type": "string"}
+            }, "required": ["part", "socket", "to", "to_socket"]},
+        },
+        {
             "name": "wire",
             "title": "Wire two parts",
             "description": "When part `from` sends `output`, part `to` gets `input` (get_part lists each part's outputs and inputs; a part that moves has inputs Go, Back and Toggle). Parts by id or name. With remove: true, takes the wire out instead.",
@@ -877,6 +912,10 @@ mod tests {
                 "add_part",
                 "change_part",
                 "delete_part",
+                "add_socket",
+                "change_socket",
+                "remove_socket",
+                "snap_socket",
                 "wire",
                 "lay_texture",
                 "paint_stroke",

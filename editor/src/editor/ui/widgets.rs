@@ -21,6 +21,7 @@ pub(super) fn group_look(title: &str) -> (String, &'static str, Color32) {
         level::CAMERA => ("Camera", "camera", theme::CAT_CAMERAS),
         level::ORBIT => ("Orbit", "loop", theme::CAT_CAMERAS),
         level::TAGS => ("Tags", "pin", TEXT_2),
+        "SOCKETS" => ("Sockets", "pin", theme::CAT_SHAPES),
         "TEXTURES" => ("Textures", "palette", theme::VIOLET),
         "TEXTURE" => ("Texture", "palette", theme::VIOLET),
         "WIRES" => ("Wires", "wire", theme::CAT_ACTIONS),

@@ -5,7 +5,7 @@ needs them.
 
 ## Where we are
 
-- **Main** is at the World settings release, Windows build **149** (built and passed). Everything is pushed.
+- **Main** is at the Sockets release, Windows build **150**. Everything is pushed.
 - **The plan (user, 2026-12-02):** build the **track game first, in today's editor**, then the overhaul's new layout
   (`docs/overhaul.md`, mock-up `docs/ui/overhaul-draft.html`), switched over in one release.
 - **The rule that matters most now:** Beverly has to put the game together itself. The user places and sets every piece
@@ -44,9 +44,10 @@ needs them.
 1. ~~`world-settings`~~ **done** (build 149): Level > Lighting > Ground (Endless / None, colour) and Sky (black).
    Code: `level/world.rs` (`GroundKind`, `WORLD_GROUND`, `WORLD_SKY`), `world.rs` (`StageGround`, `follow_ground`,
    `sky_and_ground`, `Geometry::ground`), `physics.rs` (half-space only when Endless). Test `tests/world`.
-2. **`sockets`** (M, needs part-hierarchy), **next:** named attachment frames on a part, with a type and rules for what
-   fits, drawn as small pins. Vehicles use them for wheels, placed lights and the exhaust. Start by stating the plan
-   (step, what it owns, tolerance: Orderliness rule) and what the MCP server gets.
+2. ~~`sockets`~~ **done** (build 150): named attachment points on a part, drawn as pins; drag a pin onto a pin that
+   fits to snap and attach. Code: `level/socket.rs` (data, fit, `snap`, `joined`), `editor/sockets.rs` (pins, Add a
+   socket, the drag), the panel's Sockets group, MCP `add_socket` / `change_socket` / `remove_socket` / `snap_socket`.
+   Test `tests/sockets`. Not done yet: a socket's twist (spin about its out axis) and capacity; wheels will need the twist.
 3. **`vehicle-drive`** (L, 2 parts), built on the **`vehicles` branch** (create it from main; only the `vehicles` and
    `vehicle-drive` entries of features.json are edited there, and main runs roadmap.py after each merge). Spec:
    `docs/vehicles.md` section 11b. The working prototype is `docs/vehicles-prototype/` (three.js; `README.md` there
@@ -59,9 +60,11 @@ needs them.
 
 ## How to work here
 
-- **Build:** `cd editor && cargo build`. **Unit tests:** `cargo test` (115 pass). Clippy isn't installed in this
+- **A fresh container** needs: `apt-get install -y libudev-dev libasound2-dev libxkbcommon-dev libxkbcommon-x11-0
+  libwayland-dev pkg-config xvfb mesa-vulkan-drivers xdotool` (xdotool drives the mouse for hand checks).
+- **Build:** `cd editor && cargo build`. **Unit tests:** `cargo test` (119 pass). Clippy isn't installed in this
   container.
-- **Scripted tests:** `BEVERLY_LITE=1 xvfb-run -a tools/run-tests.sh` (all 27 pass). One test:
+- **Scripted tests:** `BEVERLY_LITE=1 xvfb-run -a tools/run-tests.sh` (all 28 pass). One test:
   `BEVERLY_LITE=1 xvfb-run -a editor/target/debug/beverly-player tests/world --test tests/world.ron`.
   Screenshots land in `tests/<name>/test-output/` (not committed); look at them.
 - **After each finished part:** update the feature's note in `editor/features.json`, run `python3 tools/roadmap.py`
@@ -76,7 +79,7 @@ needs them.
 ## The user
 
 - They're not a programmer. Give short, plain replies, work in small playable steps, and ask when a choice is theirs.
-- Their latest words: "Ok, begin" (start the track game), then a request for this handoff.
+- Their latest words: "Yes, start on sockets" (done, build 150).
 - Nothing is waiting on them. The vehicle prototype is settled for now; more feedback on it may come.
 
 ## Loose ends

@@ -802,15 +802,17 @@
    "id": "sockets",
    "name": "Sockets",
    "area": "Editor foundations",
-   "status": "planned",
+   "status": "done",
    "effort": "M",
    "needs": [
     "part-hierarchy"
    ],
    "what": "Named attachment frames on a part, with a type and rules for what fits, drawn as small pins: snap building, vehicle parts, docking bays, perches, seats, saddles and the attachments that come with a model all use them.",
    "chunks": [],
-   "note": "Decided with the user 2026-11-20 (early groundwork for base-building, vehicles and riding). Replaces the separate ideas of snap points (Valheim, Subnautica), attachment nodes (KSP), docking ports and spots. Spots and claims for modules are sockets with a capacity. Asset prep's attachments come through them.",
+   "note": "Decided with the user 2026-11-20 (early groundwork for base-building, vehicles and riding). Replaces the separate ideas of snap points (Valheim, Subnautica), attachment nodes (KSP), docking ports and spots. Spots and claims for modules are sockets with a capacity. Asset prep's attachments come through them. Built 2026-12-02: Part.sockets (name, type, place in the part's own frame so it stays on its face when resized, facing); two fit when their types match or either has none; joined while within the project's touching distance (worked out, never stored). In the editor: a Sockets group in the part panel (name, Fits, what is on it, + Add a socket then a click on the part), pins for the selected part (joined ones green), and a pin dragged onto a pin that fits snaps the part there face to face and attaches it (dropped elsewhere it goes back and the island says why). Orderliness: the user's edit (step 0); a snap writes only the snapped part's position, turn and parent, never a size or collider; follow (step 1) keeps them joined (tests in level/socket.rs). MCP: get_part lists sockets (world position, out, what is on each); add_socket, change_socket, remove_socket, snap_socket. Test project tests/sockets (crates snapped onto the lift ride up with it). Later: a socket's twist and capacity, models' own sockets (asset-prep).",
    "order": 43,
+   "built": "2026-12-02",
+   "build": 150,
    "first_game": true,
    "stage": "The track game"
   },
