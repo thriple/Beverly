@@ -74,30 +74,27 @@ editor is what ships.
    - Landscape (on land) works first, on today's ground, grass and lights.
    - Then the new layout becomes the editor, in one release.
 
-### The first game: the truck around a track (about 12–14 sessions)
+### The first game: the truck around a track (about 7–9 sessions)
 
-The user makes a vehicle that goes around a track, with things placed along the sides (the user provides trees). The
-road has to look good: everything a real roadway has, not just asphalt and paint. Terrain comes after.
+The user's list (2026-12-02): a black empty sky, endless ground, a simple procedural road the pen draws, a test
+vehicle with its controls, maybe the grass brush (built), a welcome screen with START, a countdown, a finish line that
+counts laps (3 by default) and a WINNER overlay.
 
-7. **Endless ground** (`world-settings`): endless, solid ground as the starters' default.
-8. **Sky and clouds** (`sky`): a sky from the Tab menu with sun, time of day and day length; a cloud system with
-   cover, height and wind; a *Sky* pill.
-9. **Sockets** (`sockets`), then **Drive a vehicle** (`vehicle-drive`, on the `vehicles` branch, spec
-   `docs/vehicles.md` with section 11b):
-   - The user's model with wheels, hinges and lights found from names, placed parts with arrows, the centre of mass,
-     Adjust, and undo like the level's.
-   - Driving as in the prototype; a chase camera noodled to the truck; Play drives it.
-10. **Roads and tracks** (`roads`, four parts):
-    1. The roadway from a pen curve: a cross-section of asphalt, paint, kerbs and rumble strips, shoulders, gravel and
-       grass verges; width (with scales), lanes and markings; banking and smooth rises; solid to vehicles.
-    2. Detail that makes it look right: wear, patches, tyre marks, cracks and edge breakup where it meets the ground.
-    3. Things alongside: barriers, posts, signs, cones and the user's trees, placed along the road with the scatter's
-       rules and kept off the roadway.
-    4. The track: a closed loop, start and finish, checkpoints, laps and lap times.
-11. **Then terrain** (`terrain`): the next big system, with its presets for driving and roads that cut and fill.
+7. **Endless ground and a black sky** (`world-settings`, S): endless, solid ground and an empty black sky, the
+   starters' default.
+8. **Sockets** (`sockets`, M), then **Drive a vehicle** (`vehicle-drive`, L, on the `vehicles` branch, spec
+   `docs/vehicles.md` with section 11b): the test vehicle (the user's model or a starter) with wheels, hinges and
+   lights found from names, driven as in the prototype with the input map's controls, and a chase camera.
+9. **Simple roads** (`roads`, M): the pen draws a road along its curve: asphalt, centre markings and edges, width
+   with scales, solid to vehicles.
+10. **Race** (`race`, M), built on zones' enter events and wires (noodles):
+    - a welcome screen in the middle of the game window with **START**;
+    - a 3-2-1 countdown overlay before the vehicle can move;
+    - a finish line (a zone across the road) that counts laps, a setting with 3 by default, and shows the lap;
+    - a **WINNER** overlay when the last lap is done.
+11. **Then:** the roadway's detail and things alongside (`roadway-detail`), the sky system (`sky`), and terrain.
 
-The pen's other makers in the draft (path, fence, row of trees, river) come when a game needs them; the fence and
-the trees along a road are part 3 above.
+The general HUD, screens, triggers and counters stay in the roadmap and take the race pieces over when they come.
 
 ## What the MCP server gets
 
@@ -126,9 +123,9 @@ themselves.
 ## The roadmap (done 2026-12-02)
 
 - **Two new stages at the top** of the build ladder (`tools/roadmap.py`): *The overhaul* (`overhaul`, XL, parts 1–6)
-  and *The track game* (`world-settings`, `sky`, `sockets`, `vehicle-drive`, `roads`).
-- **`vehicle-drive`** is the first part of `vehicles`, split off; `roads` is reworked for small levels with the four
-  parts above (cutting into terrain stays with terrain's curve tools).
+  and *The track game* (`world-settings`, `sockets`, `vehicle-drive`, `roads`, `race`).
+- **`vehicle-drive`** is the first part of `vehicles`, split off. `roads` is simple roads now; its detail is
+  `roadway-detail`. `race` is new. `sky` went back to its stage (the track game has a black sky).
 - **Everything else stays where it is,** as the parts bin.
 
 ## Answers (user, 2026-12-02)
