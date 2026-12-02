@@ -47,18 +47,28 @@ pub fn handles(ed: &mut Editor, view: &View, cam: &Camera, gtf: &GlobalTransform
         label(ed, if hit.is_some() { "Click to put a socket here".into() } else { format!("Click on {} to put a socket there · Esc: none", p.name) });
         if just_pressed {
             ed.socket_adding = false;
+            let preset = ed.socket_preset.take();
             let Some(h) = hit else { return true };
             let turn = Quat::from_array(p.rot).normalize();
             let at = turn.inverse() * (h.point - Vec3::from(p.pos)) / Vec3::from(p.size).max(Vec3::splat(crate::guard::SHORT));
-            let name = p.next_socket_name();
-            if let Some(m) = ed.level.get_mut(p.id) { m.sockets.push(Socket::new(name.clone(), at, turn.inverse() * h.normal)); }
-            ed.island.show("⊕", format!("Socket added: {name}"), "Give it a type in the panel; drag its pin onto another pin to snap", Tone::Accent);
+            // a vehicle fitting is named for what it is, and an interior light faces down
+            let name = match preset { Some(f) => (1..).map(|n| format!("{} {n}", f.label())).find(|n| p.socket(n).is_none()).expect("one is free"), None => p.next_socket_name() };
+            let out = if preset == Some(crate::vehicle::Fitting::InteriorLight) { Vec3::NEG_Y } else { turn.inverse() * h.normal };
+            let socket = Socket { kind: preset.map_or(String::new(), |f| f.label().to_string()), ..Socket::new(name.clone(), at, out) };
+            if let Some(m) = ed.level.get_mut(p.id) { m.sockets.push(socket); }
+            let sub = if preset.is_some() { "Drag its pin to slide it over the vehicle" } else { "Give it a type in the panel; drag its pin onto another pin to snap" };
+            ed.island.show("⊕", format!("Added: {name}"), sub, Tone::Accent);
         }
         return true;
     }
     // ---- a pin being dragged: the part snaps onto the pin under the pointer, or waits where it was
     if let Some(mut d) = ed.socket_drag.clone() {
         let Some(p) = ed.level.get(d.orig.id).cloned() else { ed.socket_drag = None; return false };
+        if !pressed && p.vehicle.is_some() && p.socket(&d.socket).is_some_and(|s| crate::vehicle::Fitting::of(&s.kind).is_some()) {
+            ed.socket_drag = None;
+            ed.island.show("⊕", format!("Moved: {}", d.socket), "", Tone::Plain);
+            return true;
+        }
         if !pressed {
             ed.socket_drag = None;
             let back = |ed: &mut Editor| if let Some(m) = ed.level.get_mut(d.orig.id) { (m.pos, m.rot) = (d.orig.pos, d.orig.rot); };
@@ -72,6 +82,20 @@ pub fn handles(ed: &mut Editor, view: &View, cam: &Camera, gtf: &GlobalTransform
             return true;
         }
         let Some(s) = p.socket(&d.socket).cloned() else { ed.socket_drag = None; return true };
+        // a vehicle's fitting slides over the vehicle (where the pointer meets it, facing out of the surface) rather than snapping
+        if let Some(f) = crate::vehicle::Fitting::of(&s.kind).filter(|_| p.vehicle.is_some()) {
+            if let Some(h) = ray.and_then(|r| crate::world::raycast(std::slice::from_ref(&p), &ed.geo, r, None, |_| true)) {
+                let turn = Quat::from_array(p.rot).normalize();
+                let at = turn.inverse() * (h.point - Vec3::from(p.pos)) / Vec3::from(p.size).max(Vec3::splat(crate::guard::SHORT));
+                let out = if f == crate::vehicle::Fitting::InteriorLight { Vec3::NEG_Y } else { turn.inverse() * h.normal };
+                let moved = Socket::new(s.name.clone(), at, out);
+                if let Some(m) = ed.level.get_mut(p.id).and_then(|m| m.sockets.iter_mut().find(|x| x.name == s.name)) { (m.at, m.rot) = (moved.at, moved.rot); }
+            }
+            d.target = None;
+            label(ed, format!("{}: over the vehicle", s.name));
+            ed.socket_drag = Some(d);
+            return true;
+        }
         let near = pointer.and_then(|ptr| targets(ed, &d.orig, &s).into_iter().filter_map(|(q, t, f)| Some((view.to_screen(cam, gtf, knob(view, f))?.distance(ptr), q, t))).filter(|(px, _, _)| *px < DROP).min_by(|a, b| a.0.total_cmp(&b.0)));
         d.target = near.map(|(_, q, t)| (q, t));
         let frame = d.target.as_ref().and_then(|(q, t)| ed.level.snap_frame(p.id, &d.socket, *q, t).ok()).unwrap_or((Vec3::from(d.orig.pos), Quat::from_array(d.orig.rot)));

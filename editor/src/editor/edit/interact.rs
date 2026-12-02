@@ -91,6 +91,12 @@ pub fn interact(
         return;
     }
 
+    // ---- the selected vehicle's centre of mass (Adjust)
+    if ed.drag.is_none() && crate::editor::vehicles::handles(&mut ed, &view, cam, gtf, ray, pointer, mouse.pressed(MouseButton::Left), mouse.just_pressed(MouseButton::Left)) {
+        ed.hover_handle = None;
+        press.at = None;
+        return;
+    }
     // ---- the selected part's sockets: Add a socket's click, or a pin dragged onto another part's
     if ed.drag.is_none() && sockets::handles(&mut ed, &view, cam, gtf, ray, pointer, mouse.pressed(MouseButton::Left), mouse.just_pressed(MouseButton::Left), cancel) {
         ed.hover_handle = None;

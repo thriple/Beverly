@@ -1,7 +1,7 @@
 //! What driving shows: the prototype's follow camera (`cameraWant`, `follow` in docs/vehicles-prototype/view.js) and
 //! the wheels turning, steering and riding on their springs (its `spinner`).
 use super::drive::{Driving, PowerState};
-use super::{HingeKind, Lamp, Power, Steers};
+use super::{Fitting, HingeKind, Lamp, Power, Steers};
 use crate::models::ModelPiece;
 use crate::play::{Play, PlayCamera};
 use crate::world::PartId;
@@ -204,3 +204,102 @@ pub fn beams(mut commands: Commands, play: Res<Play>, cars: Query<&Driving>, roo
 
 /// A beam's brightness (lumens) while lit: the prototype's 2.2 in Beverly's light units.
 const BEAM: f32 = 400_000.0;
+
+/// A fitting placed on a vehicle (a socket of a fitting's type): its lamp or pipe, and its material (lamps glow).
+#[derive(Component)]
+pub struct FittingLamp { kind: Fitting, material: Handle<StandardMaterial>, lit: f32 }
+
+/// A fitting's light: a beam (headlights and reverse lights) or a glow behind it (brake and interior lights).
+#[derive(Component)]
+pub struct FittingLight;
+
+/// Each fitting's colour (the prototype's EXTRAS).
+fn fitting_colour(k: Fitting) -> Color {
+    match k {
+        Fitting::Headlight => Color::srgb_u8(0xff, 0xf4, 0xd6),
+        Fitting::BrakeLight => Color::srgb_u8(0xff, 0x2a, 0x1a),
+        Fitting::ReverseLight => Color::WHITE,
+        Fitting::TurnSignal => Color::srgb_u8(0xff, 0xa3, 0x1a),
+        Fitting::InteriorLight => Color::srgb_u8(0xff, 0xf1, 0xcc),
+        Fitting::Exhaust => Color::srgb_u8(0x8e, 0x8e, 0x95),
+    }
+}
+
+/// A vehicle's fittings, drawn under its model's root (in the model's space, where its sockets are): a lamp (a dome
+/// for the interior light) facing out of the surface, or a pipe; lights off until driving turns them on.
+pub fn spawn_fittings(commands: &mut Commands, root: Entity, p: &crate::level::Part, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>) {
+    for s in &p.sockets {
+        let Some(kind) = Fitting::of(&s.kind) else { continue };
+        let colour = fitting_colour(kind);
+        let (mesh, material, nudge) = match kind {
+            Fitting::Exhaust => (Cylinder::new(0.05, 0.2).mesh().build(), StandardMaterial { base_color: colour, metallic: 0.7, perceptual_roughness: 0.4, ..default() }, -0.02),
+            Fitting::InteriorLight => (Cylinder::new(0.1, 0.03).mesh().build(), dark(colour), 0.015),
+            _ => (Cuboid::new(0.2, 0.04, 0.1).mesh().build(), dark(colour), 0.02),
+        };
+        let material = mats.add(material);
+        let turn = Quat::from_array(s.rot).normalize();
+        // its size stays in metres whatever the model's scale
+        let scale = Vec3::ONE / Vec3::from(p.size).max(Vec3::splat(1e-3));
+        let tf = Transform { translation: Vec3::from(s.at) + turn * Vec3::Y * nudge * scale.y, rotation: turn, scale };
+        let lamp = commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(material.clone()), tf, FittingLamp { kind, material, lit: 0.0 }, ChildOf(root))).id();
+        // a spot shines along -Z: turned to the fitting's out
+        let out = Transform::from_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2));
+        let light = |c: &mut Commands, b: (SpotLight, Transform)| { c.spawn((b.0, b.1, FittingLight, ChildOf(lamp))); };
+        match kind {
+            Fitting::Headlight => light(commands, (SpotLight { color: colour, intensity: 0.0, range: 45.0, outer_angle: 0.42, inner_angle: 0.21, shadow_maps_enabled: false, ..default() }, out)),
+            Fitting::ReverseLight => light(commands, (SpotLight { color: colour, intensity: 0.0, range: 12.0, outer_angle: 0.6, inner_angle: 0.3, shadow_maps_enabled: false, ..default() }, out)),
+            Fitting::BrakeLight | Fitting::InteriorLight => {
+                let range = if kind == Fitting::BrakeLight { 4.0 } else { 3.0 };
+                commands.spawn((PointLight { color: colour, intensity: 0.0, range, shadow_maps_enabled: false, ..default() }, Transform::from_xyz(0.0, 0.3, 0.0), FittingLight, ChildOf(lamp)));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A lamp's lens: its colour darkened (it glows when lit).
+fn dark(c: Color) -> StandardMaterial {
+    let l = c.to_linear();
+    StandardMaterial { base_color: Color::LinearRgba(LinearRgba { red: l.red * 0.25, green: l.green * 0.25, blue: l.blue * 0.25, alpha: 1.0 }), ..default() }
+}
+
+/// How brightly a fitting glows now (the prototype's EXTRAS `lit`): headlights while powered, brake lights dim as tail
+/// lights and bright braking, reverse lights reversing, turn signals blinking on the side it steers toward while
+/// powered, the interior light while the doors are open.
+fn fitting_glow(d: &Driving, kind: Fitting, left: bool, blink: bool) -> f32 {
+    match kind {
+        Fitting::Headlight => if d.powered() { 2.2 } else { 0.0 },
+        Fitting::BrakeLight => if d.braking { 2.6 } else if d.powered() { 0.3 } else { 0.0 },
+        Fitting::ReverseLight => if d.reversing { 2.0 } else { 0.0 },
+        Fitting::TurnSignal => if d.powered() && blink && (if left { d.steer > 0.05 } else { d.steer < -0.05 }) { 2.6 } else { 0.0 },
+        Fitting::InteriorLight => if d.doors { 1.5 } else { 0.0 },
+        Fitting::Exhaust => 0.0,
+    }
+}
+
+/// Each frame: the driven vehicle's fittings glow and shine with what they follow; any other's are off.
+#[allow(clippy::type_complexity)]
+pub fn fittings(time: Res<Time>, play: Res<Play>, cars: Query<&Driving>, roots: Query<&PartId>, mut lamps: Query<(Entity, &mut FittingLamp, &ChildOf, &Transform)>, mut spots: Query<(&ChildOf, &mut SpotLight), With<FittingLight>>, mut points: Query<(&ChildOf, &mut PointLight), (With<FittingLight>, Without<SpotLight>)>, mut mats: ResMut<Assets<StandardMaterial>>) {
+    let blink = (time.elapsed_secs() * 1000.0) % 800.0 < 400.0;
+    let mut lit: std::collections::HashMap<Entity, f32> = std::collections::HashMap::new();
+    for (e, mut lamp, parent, t) in &mut lamps {
+        let d = cars.iter().find(|d| play.on && Some(d.part) == play.driving && roots.get(parent.parent()).is_ok_and(|id| id.0 == d.part));
+        let v = d.map_or(0.0, |d| fitting_glow(d, lamp.kind, t.translation.dot(d.layout.right()) < 0.0, blink));
+        lit.insert(e, v);
+        if lamp.lit != v && lamp.kind != Fitting::Exhaust {
+            lamp.lit = v;
+            if let Some(mut m) = mats.get_mut(&lamp.material) { m.emissive = LinearRgba::from(fitting_colour(lamp.kind)) * v * GLOW; }
+        }
+    }
+    for (parent, mut spot) in &mut spots {
+        let want = if lit.get(&parent.parent()).copied().unwrap_or(0.0) > 1.0 { BEAM } else { 0.0 };
+        if spot.intensity != want { spot.intensity = want; }
+    }
+    for (parent, mut point) in &mut points {
+        let want = if lit.get(&parent.parent()).copied().unwrap_or(0.0) > 1.0 { GLOW_LIGHT } else { 0.0 };
+        if point.intensity != want { point.intensity = want; }
+    }
+}
+
+/// A brake or interior light's glow behind it (lumens) while lit.
+const GLOW_LIGHT: f32 = 60_000.0;

@@ -431,8 +431,10 @@ pub fn spawn_visual(commands: &mut Commands, p: &Part, k: &mut Looks, editor: bo
             let path = p.model.as_ref()?;
             models.request(server, path);
             if !p.visible && !editor { return None; }
-            // its meshes come under it once the model has loaded (models::fill_models)
-            Some(commands.spawn((tf, Visibility::default(), crate::models::ModelRoot { path: path.clone(), tint: p.color })).id())
+            // its meshes come under it once the model has loaded (models::fill_models); a vehicle's fittings now
+            let root = commands.spawn((tf, Visibility::default(), crate::models::ModelRoot { path: path.clone(), tint: p.color })).id();
+            if p.vehicle.is_some() { crate::vehicle::show::spawn_fittings(commands, root, p, meshes, assets); }
+            Some(root)
         }
         s => {
             if !p.visible && !editor { return None; }
