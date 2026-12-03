@@ -845,7 +845,7 @@
    "id": "roads",
    "name": "Roads and tracks",
    "area": "World building",
-   "status": "planned",
+   "status": "done",
    "effort": "M",
    "needs": [
     "pen",
@@ -854,10 +854,12 @@
    ],
    "what": "Simple roads drawn with the pen: a road along the pen's curve with asphalt, centre markings and edges, its width (with scales), solid to vehicles. The first road of the track game; the full roadway comes with roadway-detail.",
    "chunks": [],
-   "note": "Changed with the user 2026-12-02: simple at first (user). The detailed roadway, its wear and the things alongside are roadway-detail. Cutting into terrain comes with terrain's curve tools; a city grid for big levels is a later feature.",
+   "note": "Changed with the user 2026-12-02: simple at first (user). The detailed roadway, its wear and the things alongside are roadway-detail. Cutting into terrain comes with terrain's curve tools; a city grid for big levels is a later feature. Built 2026-12-03 (build 153): a road is a setting on a pen curve, beside Strip, Fill and Scatter (the pen's panel: Lay a road, then Width 1 to 40 m, Markings None / Centre line / Dashed, Edge lines, Asphalt colour). It is asphalt laid along the curve's laid line, 3 cm above what it lies on, each side draped onto the ground under it (within the walker profile's climb) and level across over a stretch in the air (a bridge); the paint is bands of the same mesh (dashes 3 m on, 3 m off; lines 15 cm, edge lines 30 cm in), so one road is one mesh and one draw call, and the same triangles are its collider while playing, so vehicles drive on it and the walker walks on it. Orderliness: step 6, derived and never stored (road.rs), made again when the curve's laid line or the road's settings change; it owns only its mesh and collider and uses the walker profile's climb. A Ground line (and so a road) no longer lies on a part that moves while playing (a vehicle, a loose or moving part): a road drawn under the truck had climbed over its chassis. Scatters keep clear of a road's edge, not its middle. Width with scales: today it is a slider with words (Path, Lane, Road, Highway); the overhaul's scale notches come with its sliders, for every length. MCP: draw_shape takes road {settings: {Width, Markings, \"Edge lines\", Asphalt}} (null takes it away) and list_shapes says it (tests/mcp/check.py). Test project: tests/road (a closed loop over no ground: the truck drives the straight and into the bend, held up only by the road).",
    "order": 45,
    "first_game": true,
-   "stage": "The track game"
+   "stage": "The track game",
+   "built": "2026-12-03",
+   "build": 153
   },
   {
    "id": "race",

@@ -111,3 +111,29 @@ pub fn stage(
     ed.bypass_change_detection().geo.ground = l.ground == level::GroundKind::Endless;
     *applied = Some(l);
 }
+
+/// The roads (`road.rs`): each made again where its curve's laid line or its settings changed, taken away with its
+/// road or curve.
+pub fn roads(mut commands: Commands, ed: Res<Editor>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, views: Query<(Entity, &crate::road::RoadView)>, mut look: Local<Option<Handle<StandardMaterial>>>) {
+    use std::hash::{Hash, Hasher};
+    let mut ground = None;
+    let mut kept = std::collections::HashSet::new();
+    for c in &ed.level.curves {
+        let (Some(r), Some((laid, line))) = (c.road.as_ref(), ed.pen.lines.get(&c.id)) else { continue };
+        kept.insert(c.id);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (laid, r.width.to_bits(), r.markings as u8, r.edges, r.colour.map(f32::to_bits)).hash(&mut h);
+        let made = h.finish();
+        let view = views.iter().find(|(_, v)| v.curve == c.id);
+        if view.is_some_and(|(_, v)| v.made == made) { continue; }
+        let g = ground.get_or_insert_with(|| world::Ground::new(&ed.level.parts, &ed.geo));
+        let Some(b) = crate::road::of(&ed.level, c, line, g) else { continue };
+        let mesh = Mesh3d(meshes.add(b.mesh()));
+        let look = look.get_or_insert_with(|| crate::road::material(&mut mats)).clone();
+        match view {
+            Some((e, _)) => { commands.entity(e).insert((mesh, crate::road::RoadView { curve: c.id, made })); }
+            None => { commands.spawn((mesh, MeshMaterial3d(look), Transform::default(), crate::road::RoadView { curve: c.id, made })); }
+        }
+    }
+    for (e, v) in &views { if !kept.contains(&v.curve) { commands.entity(e).despawn(); } }
+}

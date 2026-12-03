@@ -1,11 +1,11 @@
-# Handoff: where Beverly is (2026-12-02)
+# Handoff: where Beverly is (2026-12-03)
 
 Read this first, then `CLAUDE.md` (the rules) and `docs/overhaul.md` (the plan). Open other files only as the task
 needs them.
 
 ## Where we are
 
-- **Main** is at the Drive a vehicle release, Windows build **152**. Everything is pushed.
+- **Main** is at the Roads release, Windows build **153**. Everything is pushed.
 - **The plan (user, 2026-12-02):** build the **track game first, in today's editor**, then the overhaul's new layout
   (`docs/overhaul.md`, mock-up `docs/ui/overhaul-draft.html`), switched over in one release.
 - **The rule that matters most now:** Beverly has to put the game together itself. The user places and sets every piece
@@ -56,7 +56,12 @@ needs them.
    `show.rs`: camera, wheels, hinges, lamps, beams, fittings; `exhaust.rs`: smoke, one mesh per vehicle),
    `editor/vehicles.rs` (overlay, centre-of-mass drag). Fittings are sockets typed Headlight, Brake light, Reverse
    light, Turn signal, Interior light or Exhaust. Test `tests/vehicle` (the user's truck, the prototype's defaults).
-4. **`roads`** (M): the pen draws a simple road (asphalt, centre markings, edges, width with scales, solid to vehicles).
+4. ~~`roads`~~ **done** (build 153): a road is a setting on a pen curve (the pen's panel: Lay a road, Width, Markings,
+   Edge lines, Asphalt). Code: `curve.rs` (`Road`, `Markings`), `road.rs` (the mesh along the laid line, sides draped,
+   paint as bands, the same triangles as its collider; `all` for the game and physics), `editor/edit/sync.rs` `roads`
+   (the editor's view), `physics.rs` (its bodies), `player.rs` (`scattered` makes them in the game). Ground lines no
+   longer lie on parts that move while playing (`pen::still`). MCP: `draw_shape` road, `list_shapes`. Test `tests/road`
+   (a loop over no ground). Width uses today's word slider; the overhaul's scale notches come with its sliders.
 5. **`race`** (M): a START screen, a 3-2-1 countdown, a finish-line zone counting laps (3 by default) and a WINNER
    overlay, built on zones' Entered events and wires.
 6. Then `overhaul` (XL, 6 parts), then `roadway-detail`, `sky` and terrain.
@@ -65,9 +70,9 @@ needs them.
 
 - **A fresh container** needs: `apt-get install -y libudev-dev libasound2-dev libxkbcommon-dev libxkbcommon-x11-0
   libwayland-dev pkg-config xvfb mesa-vulkan-drivers xdotool` (xdotool drives the mouse for hand checks).
-- **Build:** `cd editor && cargo build`. **Unit tests:** `cargo test` (123 pass). Clippy isn't installed in this
+- **Build:** `cd editor && cargo build`. **Unit tests:** `cargo test` (127 pass). Clippy isn't installed in this
   container.
-- **Scripted tests:** `BEVERLY_LITE=1 xvfb-run -a tools/run-tests.sh` (all 29 pass). One test:
+- **Scripted tests:** `BEVERLY_LITE=1 xvfb-run -a tools/run-tests.sh` (all 30 pass). One test:
   `BEVERLY_LITE=1 xvfb-run -a editor/target/debug/beverly-player tests/world --test tests/world.ron`.
   Screenshots land in `tests/<name>/test-output/` (not committed); look at them.
 - **After each finished part:** update the feature's note in `editor/features.json`, run `python3 tools/roadmap.py`
@@ -82,8 +87,7 @@ needs them.
 ## The user
 
 - They're not a programmer. Give short, plain replies, work in small playable steps, and ask when a choice is theirs.
-- Their latest words: "finish the rest of vehicle driving, but do exhaust more realistic (and performant), then
-  release" (done, build 152). They try builds from the Windows run's artifacts on the Actions tab when there's no
+- Their latest words: "ok continue with the new plan" (roads, done, build 153). Next is `race`. They try builds from the Windows run's artifacts on the Actions tab when there's no
   release.
 - Nothing is waiting on them. The vehicle prototype is settled for now; more feedback on it may come.
 

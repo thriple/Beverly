@@ -110,7 +110,7 @@ fn stage(
     *applied = Some(l);
 }
 
-/// The scatter items (the level file keeps only the curves): made once every model has loaded, so ground that is a
+/// The scatter items and roads (the level file keeps only the curves): made once every model has loaded, so ground that is a
 /// model counts, then drawn like the rest.
 #[allow(clippy::too_many_arguments)]
 fn scattered(
@@ -135,6 +135,11 @@ fn scattered(
     crate::editor::scatter::grow(&mut game.level, &game.geo);
     let mut looks = world::Looks { lib: &lib, models: &mut models, server: &server, mats: &mut mats, assets: &mut assets, shaded: &mut shaded, shaders: &mut shaders, meshes: &mut meshes, materials: &game.level.materials, shadows: true };
     for p in game.level.parts.iter().skip(before) { world::spawn_visual(&mut commands, p, &mut looks, false); }
+    // the roads the curves lay
+    let roads = crate::road::all(&game.level, &game.geo);
+    if roads.is_empty() { return; }
+    let look = crate::road::material(&mut assets);
+    for (curve, b) in roads { commands.spawn((Mesh3d(meshes.add(b.mesh())), MeshMaterial3d(look.clone()), Transform::default(), crate::road::RoadView { curve, made: 0 })); }
 }
 
 /// Start playing once every model has loaded (so the walker collides with them too).
