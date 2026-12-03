@@ -6,7 +6,8 @@ noodles**, so the same pieces make a door code, a timed bomb, a checkpoint run, 
 This plan says what those parts are, how they look, how they're placed, how noodles join them, and how they can be part
 of the world (diegetic) rather than only drawn over it.
 
-Status: **a proposal, for the user to decide.** Nothing here is built. The open questions are at the end.
+Status: **a proposal.** Nothing here is built. The user's answers (2026-12-03) are in section 10; the two concepts
+still open (ports, and the panel as one part or two) are drawn at https://claude.ai/artifact/X6vaj8YG5wpnoN3zbHFdcs.
 
 ## 1. The idea in one line
 
@@ -156,13 +157,42 @@ This is bigger than the `race` entry's M: it's the first slice of `triggers`, `f
 5. **Hold / Let go** on the player's controls, a Held at start setting, and **Restart level**. (S)
 6. **The race made from them** in `tests/track` through the MCP, played to WINNER, exported. (S)
 
-## 10. Open questions for the user
+## 10. Decided, and still open
 
-1. **Ports on the label** (recommended), or ports as pins on the thing's body like sockets?
-2. **One Panel part with a Where setting** (recommended), or separate Screen panel and Sign parts?
-3. **Counter starts at 1, wins when it goes past 3** (shows the lap you're on), or starts at 0 and wins on reaching
-   3 (shows laps done)? Both are just settings; which should the starter look like?
-4. **The welcome and WINNER cards:** plain cards in the redesign's look for now, or do you want to style them
-   (fonts, images, colours) before the overhaul?
-5. **Is the bigger scope right** (the first slices of triggers, flow, readouts and panels), or should anything be
-   cut or added first?
+Answered by the user (2026-12-03):
+
+- **Lap counter:** shows the lap you're on: starts at 1, "Reached target" is the final lap, "Went past target" wins.
+- **Styling:** basic tools now: a card's background (colour, see-through, corners) and size, and each text row's
+  font, size, colour and weight; a button's colours. Later, and not now: transitions, passive animations,
+  particles and effects on cards.
+- **Scope:** the bigger plan (section 9) is right.
+
+Still open, drawn as two concepts each (https://claude.ai/artifact/X6vaj8YG5wpnoN3zbHFdcs):
+
+1. **Ports on the label** (A) or **pins on the body** like sockets (B).
+2. **One Panel part with a Where setting** (A) or **two parts, Screen card and Sign** (B).
+
+## 11. Other racers (AI cars), when they come
+
+The user (2026-12-03): most games track every racer, but show only the player's own laps while racing, and
+everyone's places and times on a leaderboard at the end. The parts above grow into that without a "race manager":
+
+- **An event says who.** Every event carries who set it off (the zone's Crossed ▶ knows which car went through).
+  A zone's Sets off gains **Vehicles** (the player's and the AI's) beside Player and Anything.
+- **A counter can keep one count per racer.** A Counter setting, **Keeps: one count / one per racer**. Per racer,
+  Add adds to whoever the pulse came from, and its events say who ("Went past target: Blue car"). Its readouts
+  split the same way: **Count (you)**, the one the lap panel shows, and **Standings**, a list of every racer
+  (name, count, time when they went past target, place).
+- **Places come from the track itself.** Between crossings, who is ahead is how far along the road's curve each car
+  is (the pen curve the road is laid on is already the race line), so a **Place (you)** readout ("2nd of 4") can
+  show while racing without any extra zones.
+- **A noodle can be for you only.** An event noodle gets a **Who** filter: anyone, or only the player. The
+  WINNER panel is noodled from Went past target with Who: only the player, and shows "{Place (you)}"
+  formatted as 1st / 2nd / 3rd, so the same card says WINNER or "3rd place" with a style per place.
+- **The leaderboard is a panel row.** A third row type beside Text and Button: **List**, filled by a list readout
+  (Standings), one line per racer in place order, with which columns show (name, time, gap).
+- **The timer gives the times.** One Timer counting up from GO, noodled into the counter's **Time from** value
+  port, so each racer's finishing time is stamped as they go past the target.
+
+None of this is in the first build; the first build just keeps it possible: events carry who, and the counter's
+one-count mode is the per-racer mode with one racer.
