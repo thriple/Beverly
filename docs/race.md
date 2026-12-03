@@ -6,8 +6,8 @@ noodles**, so the same pieces make a door code, a timed bomb, a checkpoint run, 
 This plan says what those parts are, how they look, how they're placed, how noodles join them, and how they can be part
 of the world (diegetic) rather than only drawn over it.
 
-Status: **a proposal.** Nothing here is built. The user's answers (2026-12-03) are in section 10; the two concepts
-still open (ports, and the panel as one part or two) are drawn at https://claude.ai/artifact/X6vaj8YG5wpnoN3zbHFdcs.
+Status: **a proposal.** Nothing here is built. The user's answers (2026-12-03) are in section 10; the concept
+still open (the panel as one part or two) are drawn at https://claude.ai/artifact/X6vaj8YG5wpnoN3zbHFdcs.
 
 ## 1. The idea in one line
 
@@ -167,10 +167,12 @@ Answered by the user (2026-12-03):
   particles and effects on cards.
 - **Scope:** the bigger plan (section 9) is right.
 
-Still open, drawn as two concepts each (https://claude.ai/artifact/X6vaj8YG5wpnoN3zbHFdcs):
+- **Ports on the label** (concept A, like ComfyUI's nodes): each port's dot sits on the label's edge, half in and
+  half out, always drawn whole (never clipped by the label's corners or edge).
 
-1. **Ports on the label** (A) or **pins on the body** like sockets (B).
-2. **One Panel part with a Where setting** (A) or **two parts, Screen card and Sign** (B).
+Still open, drawn as two concepts (https://claude.ai/artifact/X6vaj8YG5wpnoN3zbHFdcs):
+
+- **One Panel part with a Where setting** (A) or **two parts, Screen card and Sign** (B).
 
 ## 11. Other racers (AI cars), when they come
 
