@@ -170,9 +170,13 @@ Answered by the user (2026-12-03):
 - **Ports on the label** (concept A, like ComfyUI's nodes): each port's dot sits on the label's edge, half in and
   half out, always drawn whole (never clipped by the label's corners or edge).
 
-Still open, drawn as two concepts (https://claude.ai/artifact/X6vaj8YG5wpnoN3zbHFdcs):
+- **One Panel part with a Where setting** (concept A): an on-screen panel is overlaid on the stage inside the
+  game-window frame with handles to size it and snapping to the window's middle, edges and corners.
+- **Text is styled in a floating bar** above the text being edited (as modern editors and chat apps do): font,
+  size, bold, italic, colour, alignment, and `{ }` to put in a value gap. Text is typed on the card itself; the
+  side settings keep only the panel's own (where, size, background, rows).
 
-- **One Panel part with a Where setting** (A) or **two parts, Screen card and Sign** (B).
+Drawn at https://claude.ai/artifact/X6vaj8YG5wpnoN3zbHFdcs.
 
 ## 11. Other racers (AI cars), when they come
 
