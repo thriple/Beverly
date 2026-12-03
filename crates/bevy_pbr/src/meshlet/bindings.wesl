@@ -189,6 +189,25 @@ var<immediate> constants: Constants;
 @if(MESHLET_CLUSTER_CULLING_PASS && !MESHLET_FIRST_CULLING_PASS)
 @group(0) @binding(10) var<storage, read> meshlet_meshlet_cull_queue: array<InstancedOffset>;
 
+// Tessera: per-instance raster bin (0 without raster hooks) and how far the instance's culling bounds grow (world
+// units), last in each culling pass's layout
+struct MeshletInstanceRaster {
+    bin: u32,
+    reach: f32,
+}
+@if(MESHLET_INSTANCE_CULLING_PASS && MESHLET_FIRST_CULLING_PASS)
+@group(0) @binding(13) var<storage, read> meshlet_instance_raster: array<MeshletInstanceRaster>;
+@if(MESHLET_INSTANCE_CULLING_PASS && !MESHLET_FIRST_CULLING_PASS)
+@group(0) @binding(12) var<storage, read> meshlet_instance_raster: array<MeshletInstanceRaster>;
+@if(MESHLET_BVH_CULLING_PASS && MESHLET_FIRST_CULLING_PASS)
+@group(0) @binding(17) var<storage, read> meshlet_instance_raster: array<MeshletInstanceRaster>;
+@if(MESHLET_BVH_CULLING_PASS && !MESHLET_FIRST_CULLING_PASS)
+@group(0) @binding(14) var<storage, read> meshlet_instance_raster: array<MeshletInstanceRaster>;
+@if(MESHLET_CLUSTER_CULLING_PASS && MESHLET_FIRST_CULLING_PASS)
+@group(0) @binding(13) var<storage, read> meshlet_instance_raster: array<MeshletInstanceRaster>;
+@if(MESHLET_CLUSTER_CULLING_PASS && !MESHLET_FIRST_CULLING_PASS)
+@group(0) @binding(11) var<storage, read> meshlet_instance_raster: array<MeshletInstanceRaster>;
+
 @if(MESHLET_VISIBILITY_BUFFER_RASTER_PASS) {
 @group(0) @binding(0) var<storage, read> meshlet_raster_clusters: array<InstancedOffset>; // Per cluster
 @group(0) @binding(1) var<storage, read> meshlets: array<Meshlet>; // Per meshlet

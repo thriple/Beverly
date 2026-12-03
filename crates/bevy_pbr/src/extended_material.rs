@@ -112,6 +112,12 @@ pub trait MaterialExtension: Asset + AsBindGroup + Clone + Sized {
         ShaderRef::Default
     }
 
+    /// Tessera: the extension's raster hooks on meshlet meshes, if it has any (else the base material's).
+    #[cfg(feature = "meshlet")]
+    fn meshlet_raster_hooks(&self) -> Option<crate::meshlet::MeshletRasterHooks> {
+        None
+    }
+
     /// Customizes the default [`RenderPipelineDescriptor`] for a specific entity using the entity's
     /// [`MaterialPipelineKey`] and [`MeshVertexBufferLayoutRef`] as input.
     /// Specialization for the base material is applied before this function is called.
@@ -320,6 +326,13 @@ impl<B: Material, E: MaterialExtension> Material for ExtendedMaterial<B, E> {
             ShaderRef::Default => B::meshlet_mesh_deferred_fragment_shader(),
             specified => specified,
         }
+    }
+
+    #[cfg(feature = "meshlet")]
+    fn meshlet_raster_hooks(&self) -> Option<crate::meshlet::MeshletRasterHooks> {
+        self.extension
+            .meshlet_raster_hooks()
+            .or_else(|| self.base.meshlet_raster_hooks())
     }
 
     fn specialize(

@@ -14,6 +14,7 @@ import package::meshlet::bindings::{
     meshlet_meshlet_cull_count_write,
     meshlet_meshlet_cull_dispatch,
     meshlet_meshlet_cull_queue,
+    meshlet_instance_raster,
 };
 import package::meshlet::cull_shared::{
     ScreenAabb,
@@ -79,6 +80,8 @@ fn cull_clusters(@builtin(global_invocation_id) global_invocation_id: vec3<u32>)
     // Tessera: the 32-bit fallback has only the hardware rasterizer
     @if(MESHLET_HARDWARE_RASTER_ONLY)
     sw_raster = false;
+    // Tessera: clusters of instances with raster hooks go to the hardware rasterizer (job 8)
+    if meshlet_instance_raster[instance_id].bin != 0u { sw_raster = false; }
 
     var buffer_slot: u32;
     if sw_raster {

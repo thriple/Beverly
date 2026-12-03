@@ -6,8 +6,22 @@ import package::meshlet::bindings::{
     view,
     previous_view,
     meshlet_instance_uniforms,
+    meshlet_instance_raster,
 };
 import bevy_render::maths::affine3_to_square;
+
+/// Tessera: the bounds grown by the instance's reach (its material's raster hooks move vertices by up to that far in
+/// world space), so it isn't culled while its moved vertices could still show. The reach is turned into local space
+/// through the instance's smallest scale.
+fn grown_aabb(aabb: MeshletAabb, instance_id: u32) -> MeshletAabb {
+    let reach = meshlet_instance_raster[instance_id].reach;
+    if reach <= 0.0 { return aabb; }
+    let world_from_local = affine3_to_square(meshlet_instance_uniforms[instance_id].world_from_local);
+    let scale = min(length(world_from_local[0].xyz), min(length(world_from_local[1].xyz), length(world_from_local[2].xyz)));
+    var grown = aabb;
+    grown.half_extent += vec3(reach / max(scale, 1e-6));
+    return grown;
+}
 
 /// https://github.com/zeux/meshoptimizer/blob/1e48e96c7e8059321de492865165e9ef071bffba/demo/nanite.cpp#L115
 fn lod_error_is_imperceptible(lod_sphere: vec4<f32>, simplification_error: f32, instance_id: u32) -> bool {
@@ -41,7 +55,8 @@ fn normalize_plane(p: vec4<f32>) -> vec4<f32> {
 
 /// https://fgiesen.wordpress.com/2012/08/31/frustum-planes-from-the-projection-matrix/
 /// https://fgiesen.wordpress.com/2010/10/17/view-frustum-culling/
-fn aabb_in_frustum(aabb: MeshletAabb, instance_id: u32) -> bool {
+fn aabb_in_frustum(unreached_aabb: MeshletAabb, instance_id: u32) -> bool {
+    let aabb = grown_aabb(unreached_aabb, instance_id); // Tessera
     let world_from_local = affine3_to_square(meshlet_instance_uniforms[instance_id].world_from_local);
     let clip_from_local = view.clip_from_world * world_from_local;
     let row_major = transpose(clip_from_local);
@@ -185,7 +200,8 @@ fn occlusion_cull_clip_from_local(instance_id: u32) -> mat4x4<f32> {
     return view.clip_from_world * world_from_local;
 }
 
-fn should_occlusion_cull_aabb(aabb: MeshletAabb, instance_id: u32) -> bool {
+fn should_occlusion_cull_aabb(unreached_aabb: MeshletAabb, instance_id: u32) -> bool {
+    let aabb = grown_aabb(unreached_aabb, instance_id); // Tessera
     let projection = occlusion_cull_projection();
     var near: f32;
     if projection[3][3] == 1.0 {

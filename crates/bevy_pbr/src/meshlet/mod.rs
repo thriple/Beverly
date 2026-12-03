@@ -10,6 +10,7 @@ mod meshlet_mesh_manager;
 mod persistent_buffer;
 mod persistent_buffer_impls;
 mod pipelines;
+mod raster_hooks;
 mod resource_manager;
 mod visibility_buffer_raster_node;
 
@@ -20,6 +21,8 @@ pub(crate) use self::{
     },
 };
 
+pub(crate) use self::raster_hooks::extract_meshlet_raster_hooks;
+pub use self::raster_hooks::{MeshletRasterHooks, MeshletRasterHooksByMaterial};
 pub use self::asset::{
     MeshletMesh, MeshletMeshLoader, MeshletMeshSaveOrLoadError, MeshletMeshSaver,
     MESHLET_MESH_ASSET_VERSION,
@@ -199,6 +202,7 @@ impl Plugin for MeshletPlugin {
             };
 
         render_app
+            .init_resource::<MeshletRasterHooksByMaterial>()
             .insert_resource(InstanceManager::new())
             .init_resource::<MeshletCpuTimes>()
             .add_systems(

@@ -1,5 +1,7 @@
 use super::{
-    meshlet_mesh_manager::MeshletMeshManager, CpuTimer, MeshletCpuTimes, MeshletMesh, MeshletMesh3d,
+    meshlet_mesh_manager::MeshletMeshManager,
+    raster_hooks::{instance_raster, MeshletInstanceRaster, RasterBins},
+    CpuTimer, MeshletCpuTimes, MeshletMesh, MeshletMesh3d, MeshletRasterHooksByMaterial,
 };
 use crate::{
     meshlet::asset::MeshletAabb, MeshFlags, MeshTransforms, MeshUniform, PreviousGlobalTransform,
@@ -57,6 +59,10 @@ pub struct InstanceManager {
     pub instance_material_ids: GpuArray<u32>,
     /// Per-instance index to the root node of the instance's BVH.
     pub instance_bvh_root_nodes: GpuArray<u32>,
+    /// Tessera: per-instance raster bin and reach, from its material's raster hooks.
+    pub instance_raster: GpuArray<MeshletInstanceRaster>,
+    /// Tessera: which material each raster bin is for.
+    pub(crate) raster_bins: RasterBins,
     /// Per-view per-instance visibility bit. Used for [`RenderLayers`] and [`NotShadowCaster`] support.
     /// Tessera: with the view layers and shadow-view flag it was built for, and kept up to date from
     /// `visibility_changes`.
@@ -82,8 +88,8 @@ pub struct InstanceManager {
     waiting: EntityHashSet,
     /// New instances whose material the queue system still has to look up.
     material_pending: Vec<MainEntity>,
-    /// Per material asset in use: (instances using it, material ID and slot as last written).
-    material_users: HashMap<UntypedAssetId, (u32, u32, MaterialBindGroupSlot)>,
+    /// Per material asset in use: (instances using it, material ID, slot and raster data as last written).
+    material_users: HashMap<UntypedAssetId, (u32, u32, MaterialBindGroupSlot, MeshletInstanceRaster)>,
     /// An instance with the deepest BVH was removed or changed.
     max_bvh_depth_stale: bool,
 }
@@ -99,6 +105,8 @@ impl InstanceManager {
             instance_aabbs: GpuArray::new("meshlet_instance_aabbs"),
             instance_material_ids: GpuArray::new("meshlet_instance_material_ids"),
             instance_bvh_root_nodes: GpuArray::new("meshlet_instance_bvh_root_nodes"),
+            instance_raster: GpuArray::new("meshlet_instance_raster"),
+            raster_bins: RasterBins::default(),
             view_instance_visibility: EntityHashMap::default(),
             visibility_changes: Vec::new(),
 
@@ -189,6 +197,7 @@ impl InstanceManager {
                 self.instance_aabbs.push(aabb);
                 self.instance_material_ids.push(0);
                 self.instance_bvh_root_nodes.push(root_bvh_node);
+                self.instance_raster.push(MeshletInstanceRaster::default());
                 self.meshes.push(meshlet_mesh);
                 self.bvh_depths.push(bvh_depth);
                 self.materials.push(None);
@@ -217,6 +226,7 @@ impl InstanceManager {
         self.instance_aabbs.swap_remove(i);
         self.instance_material_ids.swap_remove(i);
         self.instance_bvh_root_nodes.swap_remove(i);
+        self.instance_raster.swap_remove(i);
         self.meshes.swap_remove(i);
         self.bvh_depths.swap_remove(i);
         self.materials.swap_remove(i);
@@ -228,10 +238,11 @@ impl InstanceManager {
     }
 
     fn release_material(&mut self, material: UntypedAssetId) {
-        if let Some((users, _, _)) = self.material_users.get_mut(&material) {
+        if let Some((users, ..)) = self.material_users.get_mut(&material) {
             *users -= 1;
             if *users == 0 {
                 self.material_users.remove(&material);
+                self.raster_bins.release(material);
             }
         }
     }
@@ -242,6 +253,7 @@ impl InstanceManager {
         i: usize,
         material: Option<UntypedAssetId>,
         bindings: &RenderMaterialBindings,
+        hooks: Option<&MeshletRasterHooksByMaterial>,
     ) {
         if self.materials[i] == material {
             return;
@@ -250,25 +262,38 @@ impl InstanceManager {
             self.release_material(old);
         }
         self.materials[i] = material;
-        let (id, slot) = match material {
+        let (id, slot, raster) = match material {
             Some(material) => {
                 let id = self.material_id_lookup.get(&material).copied().unwrap_or(0);
                 let slot = bindings
                     .get(&material)
                     .map(|binding| binding.slot)
                     .unwrap_or_default();
-                let entry = self.material_users.entry(material).or_insert((0, id, slot));
+                let bins = &mut self.raster_bins;
+                let entry = self
+                    .material_users
+                    .entry(material)
+                    .or_insert_with(|| (0, id, slot, instance_raster(bins, hooks, material)));
                 entry.0 += 1;
-                (entry.1, entry.2)
+                (entry.1, entry.2, entry.3)
             }
-            None => (0, MaterialBindGroupSlot::default()),
+            None => (0, MaterialBindGroupSlot::default(), MeshletInstanceRaster::default()),
         };
-        self.write_material(i, id, slot);
+        self.write_material(i, id, slot, raster);
     }
 
-    fn write_material(&mut self, i: usize, material_id: u32, slot: MaterialBindGroupSlot) {
+    fn write_material(
+        &mut self,
+        i: usize,
+        material_id: u32,
+        slot: MaterialBindGroupSlot,
+        raster: MeshletInstanceRaster,
+    ) {
         self.instance_material_ids
             .set(i, if material_id == u32::MAX { 0 } else { material_id });
+        if self.instance_raster.values[i] != raster {
+            self.instance_raster.set(i, raster);
+        }
         let uniform = self.instance_uniforms.get_mut(i);
         uniform.material_and_lightmap_bind_group_slot =
             (uniform.material_and_lightmap_bind_group_slot & !0xFFFF) | u32::from(slot);
@@ -345,7 +370,7 @@ pub fn extract_meshlet_mesh_entities(
         instance_manager.next_material_id = 0;
         instance_manager.material_id_lookup.clear();
         // u32::MAX: not yet known, so the queue system rewrites every instance's material ID
-        for (_, id, _) in instance_manager.material_users.values_mut() {
+        for (_, id, ..) in instance_manager.material_users.values_mut() {
             *id = u32::MAX;
         }
     }
@@ -460,6 +485,7 @@ pub fn queue_material_meshlet_meshes(
     mut instance_manager: ResMut<InstanceManager>,
     mut render_material_instances: ResMut<RenderMaterialInstances>,
     render_material_bindings: Res<RenderMaterialBindings>,
+    raster_hooks: Res<MeshletRasterHooksByMaterial>,
     mut times: ResMut<MeshletCpuTimes>,
 ) {
     let _timer = CpuTimer::start(&mut times.queue);
@@ -474,13 +500,19 @@ pub fn queue_material_meshlet_meshes(
     for entity in changes.into_iter().chain(pending) {
         if let Some(&i) = instance_manager.slots.get(&entity.id()) {
             let material = render_material_instances.mesh_material(entity);
-            instance_manager.set_material(i as usize, material, &render_material_bindings);
+            instance_manager.set_material(
+                i as usize,
+                material,
+                &render_material_bindings,
+                Some(&raster_hooks),
+            );
         }
     }
 
-    // Materials whose ID or slot changed: rewrite their instances
-    let mut changed: HashMap<UntypedAssetId, (u32, MaterialBindGroupSlot)> = HashMap::default();
-    for (material, (_, id, slot)) in instance_manager.material_users.iter_mut() {
+    // Materials whose ID, slot or raster hooks changed: rewrite their instances
+    let mut changed: HashMap<UntypedAssetId, (u32, MaterialBindGroupSlot, MeshletInstanceRaster)> =
+        HashMap::default();
+    for (material, (_, id, slot, raster)) in instance_manager.material_users.iter_mut() {
         let new_id = instance_manager
             .material_id_lookup
             .get(material)
@@ -490,18 +522,23 @@ pub fn queue_material_meshlet_meshes(
             .get(material)
             .map(|binding| binding.slot)
             .unwrap_or_default();
-        if (*id, *slot) != (new_id, new_slot) {
-            (*id, *slot) = (new_id, new_slot);
-            changed.insert(*material, (new_id, new_slot));
+        let new_raster = instance_raster(
+            &mut instance_manager.raster_bins,
+            Some(&raster_hooks),
+            *material,
+        );
+        if (*id, *slot, *raster) != (new_id, new_slot, new_raster) {
+            (*id, *slot, *raster) = (new_id, new_slot, new_raster);
+            changed.insert(*material, (new_id, new_slot, new_raster));
         }
     }
     if !changed.is_empty() {
         for i in 0..instance_manager.materials.len() {
-            if let Some(&(id, slot)) = instance_manager.materials[i]
+            if let Some(&(id, slot, raster)) = instance_manager.materials[i]
                 .as_ref()
                 .and_then(|material| changed.get(material))
             {
-                instance_manager.write_material(i, id, slot);
+                instance_manager.write_material(i, id, slot, raster);
             }
         }
     }
@@ -511,8 +548,8 @@ pub fn queue_material_meshlet_meshes(
         instance_manager
             .material_users
             .values()
-            .filter(|(_, id, _)| *id != 0)
-            .map(|(_, id, _)| *id),
+            .filter(|(_, id, ..)| *id != 0)
+            .map(|(_, id, ..)| *id),
     );
 }
 

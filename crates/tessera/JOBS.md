@@ -92,7 +92,19 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
    - A hardware-only raster path that writes `cluster << 7 | triangle` into an R32Uint target with a normal depth test. It needs no 64-bit atomics, `SHADER_INT64` or `SUBGROUP`.
    - Chosen by `GpuCaps`, and it keeps the DAG LOD and the culling.
    - Test it on lavapipe even if the full path can't run there.
-8. ⬜ **Raster hooks (programmable raster).**
+8. 🔶 **Raster hooks (programmable raster).** In four parts:
+   - Part 1, done 2026-12-03: the API, raster bins, culling grown by the reach, and hook clusters routed to the
+     hardware rasterizer.
+   - **Left:**
+     - Part 2: one hardware raster pipeline per bin (main view, shadow views, fallback), built from the hooks
+       shader. It runs `vertex_offset` in the vertex stage and `alpha_mask` in the fragment stage, with the
+       material's bind group bound, and the bins' clusters are drawn by their own pipelines. First find out how a
+       hooks shader of main's form (see *Wiring main needs*) compiles in a raster pipeline. Test:
+       `vg-render hooks` with a moving and a cut-out material, compared with the ordinary renderer.
+     - Part 3: the material and resolve passes apply `vertex_offset` too, so shading, normals and derivatives
+       follow the moved surface.
+     - Part 4: per-bin software raster (the hook bins' small clusters back in the software rasterizer), with the
+       clusters compacted by bin instead of each bin's draw skipping the others'.
    - A material can supply a WESL vertex-offset function, with its maximum distance for culling, and an alpha-mask function.
    - Clusters are sorted into bins by raster shader; each bin gets its own software and hardware raster pipelines and its own material pass.
    - Keep the hook signatures generic, so main's `shaders` feature can fill them from any project shader. Write the contract under *Wiring main needs*.
@@ -146,6 +158,22 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
     it there.
   - The fallback costs more than the full path: every cluster goes through the hardware rasterizer, so many tiny
     triangles are slower, and each main view has three more full-screen 32-bit targets.
+- **Raster hooks on virtual geometry (job 8, in progress):** a material says what hooks it has with
+  `Material::meshlet_raster_hooks(&self) -> Option<MeshletRasterHooks>` (an `ExtendedMaterial` asks its extension
+  first, then its base). `MeshletRasterHooks { shader, vertex_offset: Option<reach>, alpha_mask }` uses main's own
+  hook signatures (`editor/src/shader.rs`): `vertex_offset(world, normal, uv) -> vec3<f32>` and
+  `alpha_mask(world, uv) -> f32`.
+  - **For main's `shaders` feature:** `ShaderLayer` (the extension) should return
+    `Some(MeshletRasterHooks { shader: its shader handle, vertex_offset: header.vertex_offset, alpha_mask:
+    header.alpha_mask })` when its header declares hooks. The reach should be the same number main already adds to
+    ordinary parts' bounds (`grow_bounds`). On virtual geometry the fork grows the bounds itself, divided by the
+    instance's smallest scale, so main needs no `Aabb` change there.
+  - **Not settled yet:** how the hooks shader's text reaches the raster pipeline. Main already appends stage text
+    to a hooks shader (`VERTEX_STAGE`, `PREPASS_FRAGMENT`). The likely shape is that the fork exports the meshlet
+    raster stage as text for main to append in the same way. Part 2 will find out and write it here.
+  - The meshlet material pass picks its pipeline by material type, not by each material's shader. So a
+    `ShaderMaterial` on virtual geometry draws every instance with one fragment shader until that is keyed per
+    material too. That belongs with main's wiring of `shaders` onto split meshes.
 - **Known limit, camera viewports (job 6):** the meshlet passes size their depth targets to a camera's viewport but
   draw into the whole render target, so a camera with a `viewport` smaller than its target fails wgpu validation
   ("attachments have differing sizes") in `meshlet_main_opaque_pass`. Beverly's cameras don't use viewports today;
@@ -166,6 +194,49 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
 Bevy's meshlet path: `vg-render` saves a lit, shadowed picture of the test mesh. Slowly, so it is a correctness check,
 not a speed one.
+
+### 2026-12-03 (Guam): job 8, raster hooks, part 1 of 4 🔶
+- **Merge:** main's race design, the road test project and the overhaul plan, no conflicts. Main's `CLAUDE.md` now
+  has the overhaul rule and `docs/handoff.md`; neither changes Tessera's plan.
+- **Planning:** job 8 is split into four parts (see the job). Main's `shaders` feature already defines the hook
+  signatures and their reach, so the fork uses those unchanged. The hooks read the material's own settings, so
+  the raster passes will need each material's bind group: a bin is one material asset with hooks, not one
+  shader file.
+- **Part 1 (this run):**
+  - **API:** `MeshletRasterHooks` and `Material::meshlet_raster_hooks(&self)`, forwarded by `ExtendedMaterial`,
+    in a new file of the fork's own, `meshlet/raster_hooks.rs`. Bevy's `MaterialProperties` lives in
+    `bevy_material`, which isn't vendored, so a small extract system per material type copies each material's
+    hooks into a render-world map (`MeshletRasterHooksByMaterial`) whenever that type's assets changed.
+  - **Bins:** `RasterBins` gives each material with hooks a bin. Bin 0 means no hooks, a bin is freed when its
+    material has no instances left, and the lowest free bin is reused. The instance manager keeps each instance's
+    `MeshletInstanceRaster { bin, reach }` in a new GPU array (`instance_raster`), kept up to date like the
+    material IDs, including when a material's hooks change.
+  - **Culling:** all three culling passes bind that array. `aabb_in_frustum` and `should_occlusion_cull_aabb`
+    grow the bounds by the reach (in local space, through the instance's smallest scale), so a part that moves
+    its vertices isn't culled while they could still show. LOD choice is unchanged.
+  - **Routing:** `cull_clusters` sends the clusters of instances with hooks to the hardware rasterizer.
+  - The hooks don't run yet (part 2), so a material with hooks draws as it would without them, only always
+    through the hardware rasterizer.
+- **Checks of the new path:**
+  - `vg-render hooks` draws the cracked-grid test (normally all software clusters) with a material that declares
+    hooks. It has 0 holes, in full and in fallback.
+  - **Proof of the routing:** with the software rasterizer made to write nothing (temporarily), `grid` drew
+    nothing ("holes: None", exit 1), while `hooks` still drew the whole grid with 0 holes. Its clusters all went
+    to the hardware rasterizer. The shader was put back before the checks.
+  - `RasterBins` has a unit test (bins kept, freed and reused). It is the fork's first test of its own. It runs
+    from `crates/bevy_pbr` like the tessera crate's, keeping that folder's own `Cargo.lock`:
+    `cp ../../editor/Cargo.lock . && CARGO_TARGET_DIR=../../editor/target cargo +1.99.1 test -j2 --features meshlet
+    --lib raster_hooks; git checkout Cargo.lock` (✅ 1 passed).
+- **Checks:**
+  - `vg-render`: draw (drawn), grid (0 holes), hooks (0 holes), tiling (0.77), colors (0.05), uv1 (0.44),
+    unsupported, msaa, device, and `draw`, `grid`, `hooks`, `tiling`, `colors`, `uv1` with `fallback` (the same
+    numbers), all exit 0
+  - feature off: `cargo build` ✅, `cargo test` ✅ (127; main added tests)
+  - `--features tessera`: `cargo build` ✅, `cargo test` ✅ (127)
+  - tessera crate tests ✅ (11)
+  - `tools/run-tests.sh` ✅ (all 30; main added one)
+- **Not checked yet:** the reach itself (nothing moves until part 2, so nothing on screen depends on it). Part 2's
+  test should place a moving part so that only its moved vertices are in view.
 
 ### 2026-12-02 (Guam): job 7, the 32-bit fallback, part 4 of 4 ✅ (job 7 done)
 - **Merge:** main's vehicle work (drive a vehicle, fittings, exhaust smoke), no conflicts. Nothing Tessera uses

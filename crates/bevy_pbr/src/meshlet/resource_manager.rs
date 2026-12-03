@@ -184,6 +184,8 @@ impl ResourceManager {
                         storage_buffer_sized(false, None),
                         storage_buffer_sized(false, None),
                         storage_buffer_sized(false, None),
+                        // Tessera: per-instance raster bin and reach
+                        storage_buffer_read_only_sized(false, None),
                     ),
                 ),
             ),
@@ -203,6 +205,8 @@ impl ResourceManager {
                         storage_buffer_sized(false, None),
                         storage_buffer_sized(false, None),
                         storage_buffer_read_only_sized(false, None),
+                        storage_buffer_read_only_sized(false, None),
+                        // Tessera: per-instance raster bin and reach
                         storage_buffer_read_only_sized(false, None),
                     ),
                 ),
@@ -229,6 +233,8 @@ impl ResourceManager {
                         storage_buffer_sized(false, None),
                         storage_buffer_sized(false, None),
                         storage_buffer_sized(false, None),
+                        // Tessera: per-instance raster bin and reach
+                        storage_buffer_read_only_sized(false, None),
                     ),
                 ),
             ),
@@ -251,6 +257,8 @@ impl ResourceManager {
                         storage_buffer_sized(false, None),
                         storage_buffer_sized(false, None),
                         storage_buffer_sized(false, None),
+                        // Tessera: per-instance raster bin and reach
+                        storage_buffer_read_only_sized(false, None),
                     ),
                 ),
             ),
@@ -272,6 +280,8 @@ impl ResourceManager {
                         storage_buffer_sized(false, None),
                         storage_buffer_sized(false, None),
                         storage_buffer_sized(false, None),
+                        // Tessera: per-instance raster bin and reach
+                        storage_buffer_read_only_sized(false, None),
                     ),
                 ),
             ),
@@ -290,6 +300,8 @@ impl ResourceManager {
                         storage_buffer_read_only_sized(false, None),
                         storage_buffer_sized(false, None),
                         storage_buffer_read_only_sized(false, None),
+                        storage_buffer_read_only_sized(false, None),
+                        // Tessera: per-instance raster bin and reach
                         storage_buffer_read_only_sized(false, None),
                     ),
                 ),
@@ -687,6 +699,9 @@ pub fn prepare_meshlet_per_frame_resources(
     instance_manager
         .instance_bvh_root_nodes
         .upload(&render_device, &render_queue);
+    instance_manager
+        .instance_raster
+        .upload(&render_device, &render_queue);
 
     let needed_buffer_size = 4 * instance_manager.scene_instance_count as u64;
     let second_pass_candidates = match &mut resource_manager.second_pass_candidates {
@@ -966,6 +981,7 @@ pub fn prepare_meshlet_view_bind_groups(
         instance_manager.instance_aabbs.buffer(),
         instance_manager.instance_material_ids.buffer(),
         instance_manager.instance_bvh_root_nodes.buffer(),
+        instance_manager.instance_raster.buffer(),
         Some(&resource_manager.software_raster_cluster_count),
         Some(&resource_manager.visibility_buffer_raster_cluster_prev_counts),
     ] {
@@ -1046,6 +1062,7 @@ pub fn prepare_meshlet_view_bind_groups(
                 view_resources.second_pass_count.as_entire_binding(),
                 view_resources.second_pass_dispatch.as_entire_binding(),
                 view_resources.second_pass_candidates.as_entire_binding(),
+                instance_manager.instance_raster.binding().unwrap(),
             )),
         );
 
@@ -1070,6 +1087,7 @@ pub fn prepare_meshlet_view_bind_groups(
                 view_resources.second_bvh_cull_queue.as_entire_binding(),
                 view_resources.second_pass_count.as_entire_binding(),
                 view_resources.second_pass_candidates.as_entire_binding(),
+                instance_manager.instance_raster.binding().unwrap(),
             )),
         );
 
@@ -1107,6 +1125,7 @@ pub fn prepare_meshlet_view_bind_groups(
                     .second_bvh_cull_dispatch_front
                     .as_entire_binding(),
                 view_resources.second_bvh_cull_queue.as_entire_binding(),
+                instance_manager.instance_raster.binding().unwrap(),
             )),
         );
 
@@ -1144,6 +1163,7 @@ pub fn prepare_meshlet_view_bind_groups(
                     .second_bvh_cull_dispatch_front
                     .as_entire_binding(),
                 view_resources.second_bvh_cull_queue.as_entire_binding(),
+                instance_manager.instance_raster.binding().unwrap(),
             )),
         );
 
@@ -1176,6 +1196,7 @@ pub fn prepare_meshlet_view_bind_groups(
                     .back_meshlet_cull_dispatch
                     .as_entire_binding(),
                 view_resources.meshlet_cull_queue.as_entire_binding(),
+                instance_manager.instance_raster.binding().unwrap(),
             )),
         );
 
@@ -1208,6 +1229,7 @@ pub fn prepare_meshlet_view_bind_groups(
                     .back_meshlet_cull_dispatch
                     .as_entire_binding(),
                 view_resources.meshlet_cull_queue.as_entire_binding(),
+                instance_manager.instance_raster.binding().unwrap(),
             )),
         );
 
@@ -1239,6 +1261,7 @@ pub fn prepare_meshlet_view_bind_groups(
                     .back_meshlet_cull_dispatch
                     .as_entire_binding(),
                 view_resources.meshlet_cull_queue.as_entire_binding(),
+                instance_manager.instance_raster.binding().unwrap(),
             )),
         );
 
@@ -1266,6 +1289,7 @@ pub fn prepare_meshlet_view_bind_groups(
                     .as_entire_binding(),
                 view_resources.back_meshlet_cull_count.as_entire_binding(),
                 view_resources.meshlet_cull_queue.as_entire_binding(),
+                instance_manager.instance_raster.binding().unwrap(),
             )),
         );
 

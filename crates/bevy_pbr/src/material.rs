@@ -272,6 +272,13 @@ pub trait Material: Asset + AsBindGroup + Clone + Sized {
         ShaderRef::Default
     }
 
+    /// Tessera: this material's raster hooks on [`crate::meshlet::MeshletMesh`]es (moving vertices, cutting edges
+    /// out), if it has any. See [`crate::meshlet::MeshletRasterHooks`].
+    #[cfg(feature = "meshlet")]
+    fn meshlet_raster_hooks(&self) -> Option<meshlet::MeshletRasterHooks> {
+        None
+    }
+
     /// Customizes the default [`RenderPipelineDescriptor`] for a specific entity using the entity's
     /// [`MaterialPipelineKey`] and [`MeshVertexBufferLayoutRef`] as input.
     #[expect(
@@ -465,6 +472,9 @@ where
                 .add_systems(
                     ExtractSchedule,
                     (
+                        // Tessera: the materials' raster hooks on meshlet meshes
+                        #[cfg(feature = "meshlet")]
+                        meshlet::extract_meshlet_raster_hooks::<M>,
                         extract_mesh_materials::<M>.in_set(MaterialExtractionSystems),
                         early_sweep_material_instances::<M>
                             .after(MaterialExtractionSystems)

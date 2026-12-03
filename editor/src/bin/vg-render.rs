@@ -11,11 +11,15 @@
 //! `TILING_MAX_DIFF`: the meshlet pass's texture gradients must follow the UV transform, or it picks the wrong mip
 //! level. `colors` compares the same way a plane whose vertex colours run red to green across and blue down it, and
 //! `uv1` one whose second UV set tiles the checker 4 times (the first doesn't), with the texture on that set: the
-//! meshlet pass must use the second set and its own gradients.
+//! meshlet pass must use the second set and its own gradients. `hooks` draws the `grid` with a material that declares
+//! raster hooks (`MeshletRasterHooks`): its clusters go to the hardware rasterizer instead, and there must still be no
+//! crack.
 use beverly::gpu::GpuCaps;
 use bevy::pbr::experimental::meshlet::{
-    MeshletMesh, MeshletMesh3d, MeshletPlugin, MESHLET_DEFAULT_VERTEX_POSITION_QUANTIZATION_FACTOR,
+    MeshletMesh, MeshletMesh3d, MeshletPlugin, MeshletRasterHooks, MESHLET_DEFAULT_VERTEX_POSITION_QUANTIZATION_FACTOR,
 };
+use bevy::pbr::{ExtendedMaterial, MaterialExtension};
+use bevy::render::render_resource::AsBindGroup;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use std::path::PathBuf;
@@ -24,6 +28,16 @@ use std::time::Instant;
 /// Frames drawn before the screenshot: the pipelines compile in the background first (on lavapipe 30 frames
 /// were still black), and the culling needs last frame's depth.
 const SETTLE_FRAMES: u32 = 300;
+
+/// `hooks`: a material that declares raster hooks (the hooks don't run yet: Tessera job 8, part 1), with a reach.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+struct DeclaresHooks {}
+
+impl MaterialExtension for DeclaresHooks {
+    fn meshlet_raster_hooks(&self) -> Option<MeshletRasterHooks> {
+        Some(MeshletRasterHooks { shader: Handle::default(), vertex_offset: Some(0.5), alpha_mask: false })
+    }
+}
 
 #[derive(Resource)]
 struct Shot {
@@ -195,14 +209,15 @@ fn main() -> AppExit {
         }),
         MeshletPlugin { cluster_buffer_slots: 1 << 16, supported: caps.virtual_geometry() && case != "unsupported", fallback },
     ))
-    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid", check_drawn: case == "draw", targets: vec![], captured: vec![] });
+    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks", check_drawn: case == "draw", targets: vec![], captured: vec![] });
     if case == "tiling" || case == "colors" || case == "uv1" {
         app.insert_resource(Comparing { colors: case == "colors", uv1: case == "uv1" }).add_systems(Startup, tiling_scene);
     } else {
-        app.add_systems(Startup, move |mut commands: Commands, mut meshlets: ResMut<Assets<MeshletMesh>>, mut materials: ResMut<Assets<StandardMaterial>>| {
+        app.add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, DeclaresHooks>>::default());
+        app.add_systems(Startup, move |mut commands: Commands, mut meshlets: ResMut<Assets<MeshletMesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut hooked: ResMut<Assets<ExtendedMaterial<StandardMaterial, DeclaresHooks>>>| {
             // baked here, not before the app: the bake runs on Bevy's task pools
             let start = Instant::now();
-            let grid = case == "grid";
+            let grid = case == "grid" || case == "hooks";
             let mesh = if grid { tessera::test_mesh::jittered_grid(160, 1) } else { tessera::test_mesh::test_mesh(8, 1) };
             let triangles = mesh.indices().map_or(0, |i| i.len() / 3);
             let made = start.elapsed();
@@ -211,10 +226,13 @@ fn main() -> AppExit {
             let msaa = if case == "msaa" { Msaa::Sample4 } else { Msaa::Off };
             if grid {
                 commands.spawn((Camera3d::default(), Msaa::Off, Transform::from_xyz(0.0, 0.0, 3.2).looking_at(Vec3::ZERO, Vec3::Y)));
-                commands.spawn((
-                    MeshletMesh3d(meshlets.add(meshlet)),
-                    MeshMaterial3d(materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() })),
-                ));
+                let flat = StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() };
+                let mut part = commands.spawn(MeshletMesh3d(meshlets.add(meshlet)));
+                if case == "hooks" {
+                    part.insert(MeshMaterial3d(hooked.add(ExtendedMaterial { base: flat, extension: DeclaresHooks {} })));
+                } else {
+                    part.insert(MeshMaterial3d(materials.add(flat)));
+                }
                 return;
             }
             commands.spawn((Camera3d::default(), msaa, Transform::from_xyz(0.0, 0.6, 2.8).looking_at(Vec3::ZERO, Vec3::Y)));
