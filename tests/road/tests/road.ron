@@ -1,0 +1,21 @@
+// A road (roads): a closed loop laid by the pen, 8 m wide with a dashed centre line and edge lines, over nothing
+// (the level has no ground), so the truck stays up only because the road is solid. F twice starts it, W drives it
+// along the straight (-X), A steers it into the bend (+Z) and S stops it there, still up on the road.
+(
+    steps: [
+        (at: 0.5, shot: "start", expect: [Part("Truck", (-5, 0.1, -4), 0.3)]),
+        (at: 0.6, press: ["F"]),
+        (at: 0.7, release: ["F"]),
+        (at: 0.8, press: ["F"]),
+        (at: 0.9, release: ["F"]),
+        (at: 1.8, press: ["W"]),
+        (at: 3.9, release: ["W"]),
+        (at: 4.3, shot: "straight", expect: [Part("Truck", (-26.4, 0.06, -4), 0.3)]),
+        (at: 5.0, press: ["A"]),
+        (at: 5.45, release: ["A"]),
+        (at: 5.5, press: ["S"]),
+        (at: 6.6, shot: "bend", expect: [Part("Truck", (-50.14, 0.02, 0.41), 0.5)]),
+        (at: 6.9, release: ["S"]),
+        (at: 8.0, shot: "stopped", expect: [Part("Truck", (-50.56, 0.05, 0.59), 0.5)]),
+    ],
+)

@@ -447,6 +447,7 @@ pub(super) fn pen_panel(ui: &mut Ui, ed: &mut Editor) {
         let mut strip = c.strip.clone();
         let mut fill = c.fill.clone();
         let mut scatter = c.scatter.clone();
+        let mut road = c.road;
         let mut turn = false;
         let mut path = c.path;
         // the selected point's stretch, when it is in the air: how far it sags
@@ -456,6 +457,14 @@ pub(super) fn pen_panel(ui: &mut Ui, ed: &mut Editor) {
         let mut ctx = settings::Ctx { replace: &[], ranges: &mut ranges, ranges_changed: false, palette: vec![] };
         column(ui, 0.0, crate::curve::PATH, |ui| { settings::section(ui, &mut path, crate::curve::PATH, &mut ctx); });
         if air.is_some() { column(ui, 0.0, crate::curve::HANG, |ui| { settings::section(ui, &mut hang, crate::curve::HANG, &mut ctx); }); }
+        column(ui, 0.0, crate::curve::ROAD, |ui| {
+            let mut on = road.is_some();
+            let mut none = false;
+            if settings::toggle_row(ui, "", "Lay a road", &mut on, "Asphalt along the line with paint down its middle and along its edges, solid to vehicles and the walker, kept in step with the curve (a stretch in the air makes a bridge)", false, &mut none) {
+                road = on.then(crate::curve::Road::default);
+            }
+            if let Some(r) = road.as_mut() { settings::section(ui, r, crate::curve::ROAD, &mut ctx); }
+        });
         column(ui, 0.0, crate::curve::STRIP, |ui| {
             let mut on = strip.is_some();
             let mut none = false;
@@ -517,6 +526,7 @@ pub(super) fn pen_panel(ui: &mut Ui, ed: &mut Editor) {
         if let Some(cm) = ed.level.curve_mut(c.id) {
             if scatter != c.scatter { cm.scatter = scatter; }
             if strip != c.strip { cm.strip = strip; }
+            if road != c.road { cm.road = road; }
             if fill != c.fill { cm.fill = fill; }
             if path != c.path { cm.path = path; }
             if let Some(p) = air.and_then(|i| cm.points.get_mut(i)).filter(|p| p.sag != hang.sag) { p.sag = hang.sag; }

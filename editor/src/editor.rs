@@ -4,7 +4,7 @@ mod actions;
 mod audio;
 mod brush;
 mod bucket;
-mod pen;
+pub mod pen;
 pub mod scatter;
 mod preview;
 mod thumbs;
@@ -450,7 +450,7 @@ pub fn run(title: &str, player: &'static str, extra: fn(&mut App)) {
                 edit::interact.run_if(audio::in_level),
                 edit::shortcuts,
                 edit::files,
-                (edit::follow_parents, edit::sync, edit::paint, edit::grass).chain(),
+                (edit::follow_parents, edit::sync, edit::paint, edit::grass, edit::roads).chain(),
                 (audio::follow_tab, audio::stage).chain(),
                 edit::hear,
                 edit::stage,

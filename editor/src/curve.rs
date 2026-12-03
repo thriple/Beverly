@@ -147,6 +147,41 @@ impl Default for Fill {
     fn default() -> Self { Fill { material: String::new(), feather: 0.5, strength: 1.0 } }
 }
 
+/// The road's section in the pen's panel.
+pub const ROAD: &str = "ROAD";
+
+/// The paint down a road's middle.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default, Reflect)]
+pub enum Markings {
+    None,
+    #[reflect(@Label("Centre line"))]
+    Centre,
+    #[default]
+    Dashed,
+}
+
+/// A road along a curve: asphalt laid on the line as wide as it says, with paint down its middle and along its edges.
+/// It is solid (vehicles drive on it and the walker walks on it), and a stretch in the air makes it a bridge. It is
+/// worked out from the curve and the ground under it each time (`road.rs`), never stored as a mesh.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Reflect)]
+#[reflect(Default)]
+#[serde(default)]
+pub struct Road {
+    #[reflect(@Setting::feel("Width", &["Path", "Lane", "Road", "Highway"], 1.0, 40.0, "m").log().section(ROAD).help("How wide the road is, edge to edge"))]
+    pub width: f32,
+    #[reflect(@Setting::choice("Markings").section(ROAD).help("The paint down the road's middle"))]
+    pub markings: Markings,
+    #[reflect(@Setting::toggle("Edge lines").section(ROAD).help("A white line along each edge"))]
+    pub edges: bool,
+    /// sRGB, 0..1.
+    #[reflect(@Setting::colour("Asphalt").section(ROAD))]
+    pub colour: [f32; 3],
+}
+
+impl Default for Road {
+    fn default() -> Self { Road { width: 7.0, markings: Markings::Dashed, edges: true, colour: [0.16, 0.16, 0.17] } }
+}
+
 /// The scatter's section in the pen's panel, and each item's.
 pub const SCATTER: &str = "SCATTER";
 pub const ITEM: &str = "ITEM";
@@ -264,6 +299,9 @@ pub struct Curve {
     /// What it scatters along or inside itself, if anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scatter: Option<Scatter>,
+    /// The road it lays, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub road: Option<Road>,
     /// What holds for the whole path.
     #[serde(default, skip_serializing_if = "is_default_path")]
     pub path: Path,
@@ -421,7 +459,7 @@ mod tests {
     use bevy::prelude::Dir3;
 
     fn two() -> Curve {
-        Curve { id: 1, name: "C".into(), points: vec![PenPoint { at: [0.0, 0.0, 0.0], into: [0.0; 3], out: [1.0, 0.0, 1.0], stretch: None, sag: 0.0 }, PenPoint { at: [4.0, 0.0, 0.0], into: [-1.0, 0.0, 1.0], out: [0.0; 3], stretch: None, sag: 0.0 }], closed: false, strip: None, fill: None, scatter: None, path: Path::default() }
+        Curve { id: 1, name: "C".into(), points: vec![PenPoint { at: [0.0, 0.0, 0.0], into: [0.0; 3], out: [1.0, 0.0, 1.0], stretch: None, sag: 0.0 }, PenPoint { at: [4.0, 0.0, 0.0], into: [-1.0, 0.0, 1.0], out: [0.0; 3], stretch: None, sag: 0.0 }], closed: false, strip: None, fill: None, scatter: None, road: None, path: Path::default() }
     }
 
     #[test]
@@ -461,14 +499,14 @@ mod tests {
 
     #[test]
     fn a_closed_curve_has_one_more_segment_and_points_come_out() {
-        let mut c = Curve { id: 1, name: "L".into(), points: vec![PenPoint::corner(Vec3::ZERO), PenPoint::corner(Vec3::X), PenPoint::corner(Vec3::Z)], closed: true, strip: None, fill: None, scatter: None, path: Path::default() };
+        let mut c = Curve { id: 1, name: "L".into(), points: vec![PenPoint::corner(Vec3::ZERO), PenPoint::corner(Vec3::X), PenPoint::corner(Vec3::Z)], closed: true, strip: None, fill: None, scatter: None, road: None, path: Path::default() };
         assert_eq!(c.segments(), 3);
         assert_eq!(*c.sample().last().unwrap(), Vec3::ZERO);
         c.remove(2);
         assert!(!c.closed, "two points can't be a loop");
         assert_eq!(c.segments(), 1);
         // splitting the segment that closes the loop puts the new point at the end
-        let mut c = Curve { id: 1, name: "L".into(), points: vec![PenPoint::corner(Vec3::ZERO), PenPoint::corner(Vec3::X), PenPoint::corner(Vec3::Z)], closed: true, strip: None, fill: None, scatter: None, path: Path::default() };
+        let mut c = Curve { id: 1, name: "L".into(), points: vec![PenPoint::corner(Vec3::ZERO), PenPoint::corner(Vec3::X), PenPoint::corner(Vec3::Z)], closed: true, strip: None, fill: None, scatter: None, road: None, path: Path::default() };
         let i = c.split(2, 0.5);
         assert_eq!(i, 3);
         assert_eq!(c.points[3].pos(), Vec3::new(0.0, 0.0, 0.5));
@@ -490,7 +528,7 @@ mod tests {
     }
 
     fn flat(stretch: Stretch) -> Curve {
-        let mut c = Curve { id: 1, name: "F".into(), points: vec![PenPoint::corner(Vec3::ZERO), PenPoint::corner(Vec3::new(6.0, 0.0, 0.0))], closed: false, strip: None, fill: None, scatter: None, path: Path::default() };
+        let mut c = Curve { id: 1, name: "F".into(), points: vec![PenPoint::corner(Vec3::ZERO), PenPoint::corner(Vec3::new(6.0, 0.0, 0.0))], closed: false, strip: None, fill: None, scatter: None, road: None, path: Path::default() };
         c.points[0].stretch = Some(stretch);
         c
     }
@@ -508,7 +546,7 @@ mod tests {
 
     #[test]
     fn a_fall_ends_where_it_lands() {
-        let mut c = Curve { id: 1, name: "F".into(), points: vec![PenPoint::corner(Vec3::new(0.0, 4.0, 0.0)), PenPoint::corner(Vec3::new(0.0, 0.0, 0.0))], closed: false, strip: None, fill: None, scatter: None, path: Path::default() };
+        let mut c = Curve { id: 1, name: "F".into(), points: vec![PenPoint::corner(Vec3::new(0.0, 4.0, 0.0)), PenPoint::corner(Vec3::new(0.0, 0.0, 0.0))], closed: false, strip: None, fill: None, scatter: None, road: None, path: Path::default() };
         c.points[0].stretch = Some(Stretch::Fall);
         // the floor is 1 m up: the line comes down to it and stops there, then rests on the second point
         let line = c.laid(|p, _, _| (p.y <= 1.0).then(|| Vec3::new(p.x, 1.0, p.z)));

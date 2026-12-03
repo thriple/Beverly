@@ -245,7 +245,7 @@ what each step owns:
 | 3 | **Generated parts** (pen scatter; later foliage scatter, dungeon-gen, array-tool) | parts marked as theirs | any other part |
 | 4 | **Generated strokes**: pen strips and fills, then bucket fills | strokes marked as theirs | hand-painted strokes and their order |
 | 5 | **The undo step**: everything above is one step | — | — |
-| 6 | **Derived, never stored**: paint layers, grass sheets, colliders, navigation (marked out of date, or rebuilt), zone blends | their own caches | the level |
+| 6 | **Derived, never stored**: paint layers, grass sheets, colliders, navigation (marked out of date, or rebuilt), zone blends, roads (`road.rs`: their meshes and colliders, from the curve's laid line) | their own caches | the level |
 
 **No step undoes a decision another step owns.** When the user edits something a generator owns (a scattered
 item), the editor doesn't silently revert it later. It does the nearest thing and says so: the item becomes the
@@ -263,6 +263,7 @@ takes the whole thing back. A test for each rule:
 | Step 3 never undoes the user's edit of an item | `scatter::a_moved_scattered_item_becomes_the_users_own_and_stays_where_it_was_put` |
 | Step 3 never changes a part it doesn't own | `scatter::a_scatter_never_moves_a_part_it_doesnt_own` |
 | Step 4 never changes a hand-painted stroke or its place; step 2 never sees generated strokes | `edit::generated_strokes_never_touch_hand_painted_ones_and_copies_dont_see_them` |
+| Step 6's roads change nothing in the level, and lie only on parts that stay still while playing | `road::a_closed_loop_meets_itself_without_a_kink` (a loose slab under it isn't laid on); a road is never stored, so nothing can undo it |
 
 ### C4. Who owns what, for the systems to come
 

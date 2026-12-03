@@ -58,14 +58,15 @@ fn off_part(part: &Part, at: Vec3) -> f32 {
     Vec2::new((l.x.abs() - h.x).max(0.0), (l.z.abs() - h.z).max(0.0)).length()
 }
 
-/// The paths a scatter keeps clear of: the lines of the other curves that lay a strip (a path, a road, a stream).
-fn paths_of(level: &Level, c: &Curve, lines: impl Fn(&Curve) -> Option<Vec<Vec3>>) -> Vec<Vec<Vec3>> {
+/// The paths a scatter keeps clear of: the lines of the other curves that lay a strip (a path, a stream) or a road,
+/// each with how far its edge is from its line (a road's half width; a strip's line is its edge).
+fn paths_of(level: &Level, c: &Curve, lines: impl Fn(&Curve) -> Option<Vec<Vec3>>) -> Vec<(Vec<Vec3>, f32)> {
     if c.scatter.as_ref().is_none_or(|s| s.clear <= 0.0) { return vec![]; }
-    level.curves.iter().filter(|o| o.id != c.id && o.strip.is_some()).filter_map(lines).collect()
+    level.curves.iter().filter(|o| o.id != c.id && (o.strip.is_some() || o.road.is_some())).filter_map(|o| Some((lines(o)?, o.road.map_or(0.0, |r| r.width * 0.5)))).collect()
 }
 
 /// The points the scatter puts items at: along the line in a band, over the ground inside it, or through the space above it.
-fn spots(c: &Curve, sc: &Scatter, line: &[Vert], g: &Ground, paths: &[Vec<Vec3>], rng: &mut Rng, same: f32, climb: f32) -> Vec<Vec3> {
+fn spots(c: &Curve, sc: &Scatter, line: &[Vert], g: &Ground, paths: &[(Vec<Vec3>, f32)], rng: &mut Rng, same: f32, climb: f32) -> Vec<Vec3> {
     let parts = g.parts;
     let spacing = sc.spacing.max(0.1);
     let up = c.path.up();
@@ -73,7 +74,7 @@ fn spots(c: &Curve, sc: &Scatter, line: &[Vert], g: &Ground, paths: &[Vec<Vec3>]
     let land = |at: Vec3, from: Vec3| -> Option<Vec3> {
         let h = surface_hit(g, at, from, Stretch::Ground, up, climb)?;
         let on = |t: Tag| h.part.and_then(|id| parts.iter().find(|q| q.id == id)).is_some_and(|q| q.tags.contains(&t));
-        let clear = sc.clear <= 0.0 || (paths.iter().all(|l| off_line(l, h.point) >= sc.clear) && parts.iter().filter(|q| q.tags.contains(&Tag::Water)).all(|q| off_part(q, h.point) >= sc.clear));
+        let clear = sc.clear <= 0.0 || (paths.iter().all(|(l, edge)| off_line(l, h.point) - edge >= sc.clear) && parts.iter().filter(|q| q.tags.contains(&Tag::Water)).all(|q| off_part(q, h.point) >= sc.clear));
         (sc.rules.on.is_none_or(on) && sc.rules.allows(h.normal.y, h.point.y) >= 0.5 && clear).then_some(h.point)
     };
     let mut out = vec![];
@@ -140,7 +141,7 @@ fn spots(c: &Curve, sc: &Scatter, line: &[Vert], g: &Ground, paths: &[Vec<Vec3>]
 }
 
 /// The items of a scatter, one for each spot.
-fn made(c: &Curve, sc: &Scatter, line: &[Vert], g: &Ground, paths: &[Vec<Vec3>], same: f32, climb: f32) -> Vec<Made> {
+fn made(c: &Curve, sc: &Scatter, line: &[Vert], g: &Ground, paths: &[(Vec<Vec3>, f32)], same: f32, climb: f32) -> Vec<Made> {
     if sc.items.is_empty() { return vec![]; }
     let mut rng = Rng((sc.seed as u64).wrapping_mul(0x2545_F491_4F6C_DD1D) ^ c.id);
     let total: f32 = sc.items.iter().map(|i| i.weight.max(0.0)).sum();
@@ -277,7 +278,7 @@ pub fn scatters(ed: &mut Editor) {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (curve_stamp(c, near[&c.id]), sc.place as u8, [sc.spacing, sc.band, sc.size_var, sc.tilt, sc.sink, sc.height, sc.falloff, sc.spin, sc.drift, sc.clear, sc.seed].map(f32::to_bits)).hash(&mut h);
         (sc.rules.slope.to_bits(), sc.rules.band.map(|b| b.map(f32::to_bits)), sc.rules.on.map(|t| t as u8)).hash(&mut h);
-        for l in &paths { for v in l { v.to_array().map(f32::to_bits).hash(&mut h); } }
+        for (l, edge) in &paths { edge.to_bits().hash(&mut h); for v in l { v.to_array().map(f32::to_bits).hash(&mut h); } }
         sc.taken.hash(&mut h);
         for i in &sc.items { (&i.name, i.shape as u8, i.size.map(f32::to_bits), i.colour.map(f32::to_bits), i.weight.to_bits(), i.on_side).hash(&mut h); }
         let now = h.finish();
@@ -320,7 +321,7 @@ mod tests {
     }
 
     fn curve(points: &[(f32, f32)], closed: bool, sc: Scatter) -> Curve {
-        Curve { id: 9, name: "S".into(), points: points.iter().map(|(x, z)| PenPoint::corner(Vec3::new(*x, 0.1, *z))).collect(), closed, strip: None, fill: None, scatter: Some(sc), path: Default::default() }
+        Curve { id: 9, name: "S".into(), points: points.iter().map(|(x, z)| PenPoint::corner(Vec3::new(*x, 0.1, *z))).collect(), closed, strip: None, fill: None, scatter: Some(sc), road: None, path: Default::default() }
     }
 
     #[test]
@@ -403,7 +404,7 @@ mod tests {
         let c = curve(&[(-10.0, 0.0), (10.0, 0.0)], false, sc.clone());
         let line = c.laid(|_, _, _| None);
         let (parts, geo) = (floor(), Geometry::default());
-        let count = |sc: &Scatter, parts: &[Part], paths: &[Vec<Vec3>]| made(&c, sc, &line, &Ground::new(parts, &geo), paths, SAME, CLIMB).len();
+        let count = |sc: &Scatter, parts: &[Part], paths: &[(Vec<Vec3>, f32)]| made(&c, sc, &line, &Ground::new(parts, &geo), paths, SAME, CLIMB).len();
         let all = count(&sc, &parts, &[]);
         assert!(all > 10);
         // the height band: the floor's top is at 0.1 m
@@ -419,9 +420,13 @@ mod tests {
         assert_eq!(count(&tagged, &dig, &[]), all, "now it is");
         // keep clear of a path along the line itself, and of water
         let clear = Scatter { clear: 2.0, ..sc.clone() };
-        let path = vec![vec![Vec3::new(-10.0, 0.1, 0.0), Vec3::new(10.0, 0.1, 0.0)]];
+        let path = vec![(vec![Vec3::new(-10.0, 0.1, 0.0), Vec3::new(10.0, 0.1, 0.0)], 0.0)];
         let off = made(&c, &clear, &line, &Ground::new(&parts, &geo), &path, SAME, CLIMB);
         assert!(!off.is_empty() && off.len() < all && off.iter().all(|m| m.pos.z.abs() >= 2.0 - 1e-3), "none within 2 m of the path: {:?}", off.iter().map(|m| m.pos.z).fold(9.0f32, |a, b| a.min(b.abs())));
+        // a road 3 m wide: clear of its edge, 1.5 m out from its line
+        let (road, wide) = (vec![(path[0].0.clone(), 1.5)], Scatter { band: 12.0, ..clear.clone() });
+        let (off_path, off_road) = (made(&c, &wide, &line, &Ground::new(&parts, &geo), &path, SAME, CLIMB), made(&c, &wide, &line, &Ground::new(&parts, &geo), &road, SAME, CLIMB));
+        assert!(!off_road.is_empty() && off_road.len() < off_path.len() && off_road.iter().all(|m| m.pos.z.abs() >= 3.5 - 1e-3), "none within 2 m of the road's edge");
         let mut wet = parts.clone();
         let mut pond = Part::placed(Shape::Box, None, "Pond".into(), [5.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], [4.0, 0.1, 4.0]);
         pond.id = 2;

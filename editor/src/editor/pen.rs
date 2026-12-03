@@ -61,10 +61,13 @@ const OVER: f32 = 1.5;
 /// Where a line's point `p` goes onto the surface it meets, given the last point laid (`from`): a Ground stretch takes
 /// the walkable surface just under `from` (a face whose normal points up at least `up`, or anything tagged Ground or
 /// Water; not one tagged Paths ignore, invisible colliders never); Over everything takes anything visible within reach; Fall takes the first
-/// surface it reaches. No surface within reach: None, and the line goes on straight over the gap.
-pub(super) fn surface(g: &Ground, p: Vec3, from: Vec3, s: Stretch, up: f32, climb: f32) -> Option<Vec3> {
+/// surface it reaches. None of them lies on a part that moves while playing ([`still`]): it wouldn't be there. No surface within reach: None, and the line goes on straight over the gap.
+pub(crate) fn surface(g: &Ground, p: Vec3, from: Vec3, s: Stretch, up: f32, climb: f32) -> Option<Vec3> {
     surface_hit(g, p, from, s, up, climb).map(|h| h.point)
 }
+
+/// Whether a part stays where it is while playing, so a line may lie on it: not a vehicle, nor a loose or moving part.
+pub(crate) fn still(p: &Part) -> bool { p.vehicle.is_none() && p.loose.is_none() && p.mover.is_none() }
 
 /// As `surface`, with what was hit (its normal and part).
 pub(super) fn surface_hit(g: &Ground, p: Vec3, from: Vec3, s: Stretch, up: f32, climb: f32) -> Option<world::Hit> {
@@ -72,7 +75,7 @@ pub(super) fn surface_hit(g: &Ground, p: Vec3, from: Vec3, s: Stretch, up: f32, 
     let mut y = match s { Stretch::Ground => from.y + climb, Stretch::Over => from.y + OVER, _ => p.y + climb };
     for _ in 0..4 {
         let ray = Ray3d::new(Vec3::new(p.x, y, p.z), Dir3::NEG_Y);
-        let h = g.raycast(ray, None, |q| q.visible && q.scatter.is_none() && (s != Stretch::Ground || !q.tags.contains(&Tag::PathsIgnore)))?;
+        let h = g.raycast(ray, None, |q| q.visible && q.scatter.is_none() && still(q) && (s != Stretch::Ground || !q.tags.contains(&Tag::PathsIgnore)))?;
         let walkable = s != Stretch::Ground || h.normal.y >= up || h.part.and_then(|id| parts.iter().find(|q| q.id == id)).is_some_and(|q| q.tags.iter().any(|t| matches!(t, Tag::Ground | Tag::Water)));
         if walkable { return (s == Stretch::Fall || h.point.y >= from.y - DROP).then_some(h); }
         y = h.point.y - 0.01;
@@ -91,7 +94,8 @@ fn curve_reach(c: &Curve) -> f32 {
     let strip = c.strip.as_ref().map_or(0.0, |s| s.size);
     let fill = c.fill.as_ref().map_or(0.0, |f| f.feather);
     let scatter = c.scatter.as_ref().map_or(0.0, |s| s.band + s.clear + 2.0 * s.items.iter().map(|i| Vec3::from(i.size).max_element()).fold(0.0, f32::max));
-    NEAR + strip + fill + scatter
+    let road = c.road.as_ref().map_or(0.0, |r| r.width * 0.5);
+    NEAR + strip + fill + scatter + road
 }
 
 /// For each curve, what the parts near it are now (not scattered items), with the shared numbers it reads, as one
@@ -615,7 +619,7 @@ mod tests {
         // a floor 0.1 thick (top at 0.1), a big box standing on it, and a line along the floor through the box
         let parts = vec![part(1, Shape::Plane, [0.0, 0.05, 0.0], [20.0, 0.1, 20.0]), part(2, Shape::Box, [0.0, 1.1, 0.0], [2.0, 2.0, 2.0])];
         let geo = Geometry::default();
-        let c = Curve { id: 9, name: "T".into(), points: vec![PenPoint::corner(Vec3::new(-6.0, 0.1, 0.0)), PenPoint::corner(Vec3::new(6.0, 0.1, 0.0))], closed: false, strip: None, fill: None, scatter: None, path: curve::Path::default() };
+        let c = Curve { id: 9, name: "T".into(), points: vec![PenPoint::corner(Vec3::new(-6.0, 0.1, 0.0)), PenPoint::corner(Vec3::new(6.0, 0.1, 0.0))], closed: false, strip: None, fill: None, scatter: None, road: None, path: curve::Path::default() };
         let line = c.laid(|_, _, _| None);
         let strip = curve::Strip { material: "assets/materials/moss.bev".into(), size: 1.0, hardness: 0.5, strength: 1.0 };
         let made = strip_strokes(9, &strip, &line, &Ground::new(&parts, &geo));
@@ -638,7 +642,7 @@ mod tests {
         ];
         let geo = Geometry::default();
         let square = |s: f32| vec![PenPoint::corner(Vec3::new(-s, 0.1, -s)), PenPoint::corner(Vec3::new(s, 0.1, -s)), PenPoint::corner(Vec3::new(s, 0.1, s)), PenPoint::corner(Vec3::new(-s, 0.1, s))];
-        let c = Curve { id: 9, name: "F".into(), points: square(4.0), closed: true, strip: None, fill: None, scatter: None, path: curve::Path::default() };
+        let c = Curve { id: 9, name: "F".into(), points: square(4.0), closed: true, strip: None, fill: None, scatter: None, road: None, path: curve::Path::default() };
         let fill = curve::Fill { material: "assets/materials/moss.bev".into(), feather: 0.5, strength: 1.0 };
         let made = fill_strokes(9, &fill, curve::Path::default(), &c.laid(|_, _, _| None), &Ground::new(&parts, &geo), crate::level::Precision::default().same(), CLIMB);
         // the floor (not the box standing on it: its top is higher than a step, and the line runs inside it; nor the far slab)
@@ -664,7 +668,7 @@ mod tests {
         let geo = Geometry::default();
         let (cx, cz) = (30.0, -12.0);
         let sq = [(-4.0, -4.0), (4.0, -4.0), (4.0, 4.0), (-4.0, 4.0)];
-        let c = Curve { id: 9, name: "F".into(), points: sq.iter().map(|(x, z)| PenPoint::corner(Vec3::new(cx + x, 0.1, cz + z))).collect(), closed: true, strip: None, fill: None, scatter: None, path: curve::Path::default() };
+        let c = Curve { id: 9, name: "F".into(), points: sq.iter().map(|(x, z)| PenPoint::corner(Vec3::new(cx + x, 0.1, cz + z))).collect(), closed: true, strip: None, fill: None, scatter: None, road: None, path: curve::Path::default() };
         let fill = curve::Fill { material: "assets/materials/moss.bev".into(), feather: 0.5, strength: 1.0 };
         let made = fill_strokes(9, &fill, curve::Path::default(), &c.laid(|_, _, _| None), &Ground::new(&parts, &geo), crate::level::Precision::default().same(), CLIMB);
         assert_eq!(made.len(), 1);

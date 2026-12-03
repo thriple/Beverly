@@ -20,6 +20,7 @@ pub mod perf;
 pub mod physics;
 pub mod play;
 pub mod player;
+pub mod road;
 pub mod script;
 pub mod scripted;
 pub mod settings;

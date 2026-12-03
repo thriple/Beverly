@@ -107,6 +107,8 @@ pub fn spawn(commands: &mut Commands, level: &Level, geo: &Geometry) -> Vec<Enti
         let (pos, rot) = crate::level::within(crate::level::frame(carrier.1), crate::level::frame(p));
         out.push(commands.spawn((PartBody(p.id), c, Transform { translation: pos, rotation: rot, scale: Vec3::ONE }, ChildOf(carrier.0))).id());
     }
+    // the roads the pen's curves lay
+    out.extend(crate::road::bodies(commands, level, geo));
     out
 }
 

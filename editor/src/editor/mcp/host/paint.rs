@@ -125,6 +125,16 @@ pub(super) fn paint_tools(ed: &mut Editor, name: &str, args: &Value) -> Result<V
                     Some(Some(f))
                 }
             };
+            // a road: {settings: {Width, Markings, "Edge lines", Asphalt}}, or null to take it away
+            let road: Option<Option<crate::curve::Road>> = match args.get("road") {
+                None => None,
+                Some(Value::Null) => Some(None),
+                Some(v) => {
+                    let mut r = existing.and_then(|id| ed.level.curve(id)).and_then(|c| c.road).unwrap_or_default();
+                    if let Some(set) = v.get("settings") { settings::apply(&mut r, set)?; }
+                    Some(Some(r))
+                }
+            };
             // a scatter: {settings: {Where, Spacing, Band, Size variation, Tilt, Sink, Volume height, Falloff, Spin, Drift, Keep clear, Seed}, rules: {slope, band, on}, items: [{name, shape, settings: {Size, Colour, Share, On its side}}]}, or null
             let scatter: Option<Option<crate::curve::Scatter>> = match args.get("scatter") {
                 None => None,
@@ -158,6 +168,7 @@ pub(super) fn paint_tools(ed: &mut Editor, name: &str, args: &Value) -> Result<V
                     if let Some(st) = strip { c.strip = st; }
                     if let Some(f) = fill { c.fill = f; }
                     if let Some(sc) = scatter.clone() { c.scatter = sc; }
+                    if let Some(r) = road { c.road = r; }
                     id
                 }
                 None => {
@@ -170,6 +181,7 @@ pub(super) fn paint_tools(ed: &mut Editor, name: &str, args: &Value) -> Result<V
                     if let Some(st) = strip { c.strip = st; }
                     if let Some(f) = fill { c.fill = f; }
                     if let Some(sc) = scatter.clone() { c.scatter = sc; }
+                    if let Some(r) = road { c.road = r; }
                     id
                 }
             };
