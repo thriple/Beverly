@@ -6,8 +6,7 @@ noodles**, so the same pieces make a door code, a timed bomb, a checkpoint run, 
 This plan says what those parts are, how they look, how they're placed, how noodles join them, and how they can be part
 of the world (diegetic) rather than only drawn over it.
 
-Status: **a proposal.** Nothing here is built. The user's answers (2026-12-03) are in section 10; the concept
-still open (the panel as one part or two) are drawn at https://claude.ai/artifact/X6vaj8YG5wpnoN3zbHFdcs.
+Status: **decided (2026-12-03), being built.** The user's answers are in section 10.
 
 ## 1. The idea in one line
 
