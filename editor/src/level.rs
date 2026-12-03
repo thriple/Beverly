@@ -224,6 +224,7 @@ impl Part {
 
     pub fn outputs(&self) -> Vec<&'static str> {
         let mut v = self.shape.outputs().to_vec();
+        if self.zone.as_ref().is_some_and(|z| z.one_way) { v.extend(Zone::CROSSINGS); }
         if self.mover.is_some() { v.extend(Mover::OUTPUTS); }
         v
     }

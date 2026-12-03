@@ -74,6 +74,8 @@ pub struct Script {
     buttons: Vec<(u64, Vec3, f32)>,
     /// Zone parts, and whether something that sets each off is inside it.
     zones: Vec<(Part, bool)>,
+    /// Where the player (key u64::MAX) and each loose part were at the last watch, for the one-way zones.
+    last: std::collections::HashMap<u64, Vec3>,
     wires: Vec<Wire>,
     /// The wires that fired this frame (indices into the level's wires), for the editor to show.
     pub fired: Vec<usize>,
@@ -99,7 +101,7 @@ impl Script {
         }).collect();
         let buttons = level.parts.iter().filter(|p| p.shape == Shape::Interact).map(|p| (p.id, Vec3::from(p.pos), p.size[0].max(p.size[2]) * 0.5)).collect();
         let zones = level.zones().map(|(p, _)| (p.clone(), false)).collect();
-        Self { movers, carried, buttons, zones, wires: (*level.wires).clone(), fired: vec![], inputs: vec![], happened: vec![] }
+        Self { movers, carried, buttons, zones, last: default(), wires: (*level.wires).clone(), fired: vec![], inputs: vec![], happened: vec![] }
     }
 
     /// The button the player at `feet` could press now.
@@ -112,16 +114,25 @@ impl Script {
             .map(|(id, ..)| id)
     }
 
-    /// Zones send Entered as the first thing that sets them off goes in (the player at `feet`, or for Anything also a
-    /// loose part at one of `loose`), and Left as the last comes out.
-    pub fn watch(&mut self, feet: Vec3, loose: &[Vec3]) {
+    /// Zones send Entered as the first thing that sets them off goes in (the player at `feet`, which is what they
+    /// drive while driving, or for Anything also a loose part (id, where) in `loose`), and Left as the last comes out.
+    /// A one-way zone also sends Crossed / Crossed back for each of them that went through its middle since last time.
+    pub fn watch(&mut self, feet: Vec3, loose: &[(u64, Vec3)]) {
         let mut sends = vec![];
+        let things: Vec<(u64, Vec3)> = std::iter::once((u64::MAX, feet)).chain(loose.iter().copied()).collect();
         for (p, was) in &mut self.zones {
             let Some(z) = &p.zone else { continue };
-            let now = crate::level::in_zone(p, feet) || (z.who == Who::Anything && loose.iter().any(|at| crate::level::in_zone(p, *at)));
+            let counts = |id: u64| id == u64::MAX || z.who == Who::Anything;
+            let now = things.iter().any(|&(id, at)| counts(id) && crate::level::in_zone(p, at));
             if now != *was { sends.push((p.id, if now { "Entered" } else { "Left" })); }
             *was = now;
+            if !z.one_way { continue; }
+            for &(id, at) in &things {
+                let Some(from) = self.last.get(&id).filter(|_| counts(id)) else { continue };
+                if let Some(way) = crate::level::crossed(p, *from, at) { sends.push((p.id, if way { "Crossed" } else { "Crossed back" })); }
+            }
         }
+        self.last = things.into_iter().collect();
         for (id, out) in sends { self.send(id, out); }
     }
 
@@ -140,6 +151,7 @@ impl Script {
             m.last = (m.home.translation, m.home.rotation);
         }
         for z in &mut self.zones { z.1 = false; }
+        self.last.clear();
         self.fired.clear();
         self.inputs.clear();
         self.happened.clear();
@@ -194,7 +206,7 @@ pub fn run(mut play: ResMut<Play>, time: Res<Time>, mut bodies: Query<(&PartBody
     if std::mem::take(&mut play.press) {
         if let Some(id) = play.script.button_near(play.feet) { play.script.send(id, "Pressed"); }
     }
-    let loose: Vec<Vec3> = if play.script.zones.is_empty() { vec![] } else { bodies.iter().filter(|(b, ..)| play.loose.contains_key(&b.0)).map(|(_, at, ..)| at.0).collect() };
+    let loose: Vec<(u64, Vec3)> = if play.script.zones.is_empty() { vec![] } else { bodies.iter().filter(|(b, ..)| play.loose.contains_key(&b.0)).map(|(b, at, ..)| (b.0, at.0)).collect() };
     play.script.watch(play.feet, &loose);
     let dt = time.delta_secs();
     play.script.tick(dt);
@@ -306,8 +318,36 @@ mod tests {
         s.watch(Vec3::new(0.0, 0.1, 3.0), &[]);
         assert_eq!(sent(&mut s), vec![(1, "Left".to_string())]);
         // a loose part sets off only the zone that lets anything in
-        s.watch(Vec3::new(0.0, 0.1, 9.0), &[Vec3::new(10.0, 1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)]);
+        s.watch(Vec3::new(0.0, 0.1, 9.0), &[(7, Vec3::new(10.0, 1.0, 0.0)), (8, Vec3::new(0.0, 1.0, 0.0))]);
         assert_eq!(sent(&mut s), vec![(2, "Entered".to_string())]);
+    }
+
+    #[test]
+    fn a_one_way_zone_sends_crossed_each_way_even_when_passed_in_one_step() {
+        // a finish line across the road, turned so its way (-Z) points along +X
+        let mut z = part(1, Shape::Zone, [0.0, 2.0, 0.0], [10.0, 4.0, 1.0]);
+        z.rot = Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2).to_array();
+        z.zone = Some(crate::level::Zone { one_way: true, ..Default::default() });
+        assert_eq!(z.outputs(), vec!["Entered", "Left", "Crossed", "Crossed back"]);
+        let level = Level { name: "t".into(), parts: vec![z].into(), next_id: 1, ..Default::default() };
+        let mut s = Script::new(&level);
+        let sent = |s: &mut Script| { let v: Vec<String> = s.happened.drain(..).map(|h| h.what).collect(); v };
+        s.watch(Vec3::new(-6.0, 0.5, 0.0), &[]);
+        assert!(sent(&mut s).is_empty(), "nothing to cross from yet");
+        // a fast car jumps over the thin box in one step: no Entered, but it crossed
+        s.watch(Vec3::new(6.0, 0.5, 2.0), &[]);
+        assert_eq!(sent(&mut s), vec!["Crossed"]);
+        s.watch(Vec3::new(-0.2, 0.5, 2.0), &[]);
+        assert_eq!(sent(&mut s), vec!["Entered", "Crossed back"]);
+        // beside it (past its width) does not count; a loose part does not set off a player-only line
+        s.watch(Vec3::new(-6.0, 0.5, 2.0), &[]);
+        s.watch(Vec3::new(6.0, 0.5, 9.0), &[(4, Vec3::new(-1.0, 1.0, 0.0))]);
+        s.watch(Vec3::new(6.0, 0.5, 9.0), &[(4, Vec3::new(1.0, 1.0, 0.0))]);
+        assert_eq!(sent(&mut s), vec!["Left"]);
+        // starting over forgets where things were
+        s.reset();
+        s.watch(Vec3::new(-6.0, 0.5, 0.0), &[]);
+        assert!(sent(&mut s).is_empty());
     }
 
     #[test]

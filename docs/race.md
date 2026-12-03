@@ -14,7 +14,7 @@ Status: **decided (2026-12-03), being built.** The user's answers are in section
 
 | Part | What it is | Sends (events) | Takes (inputs) | Shows (readouts) |
 |---|---|---|---|---|
-| **Zone** (built) | A box in the world | Entered, Left, **Crossed ▶**, **Crossed ◀** | Switch on, Switch off | who is inside |
+| **Zone** (built) | A box in the world | Entered, Left, **Crossed**, **Crossed back** | Switch on, Switch off | who is inside |
 | **Counter** | Holds a whole number | Changed, Reached target, Went past target | Add, Take away, Reset | Count |
 | **Timer** | Counts time | Started, Ticked, Finished | Start, Stop, Reset | Time left, Whole seconds left, Time gone |
 | **Panel** | A card of text and buttons, on the screen or in the world | each button's Pressed | Show, Hide | — (it *shows* readouts) |
@@ -35,7 +35,7 @@ Nothing in that table knows about racing. The race is how they're noodled.
                                ├──▶ Let go (Truck's controls)        the truck starts Held (a setting)
                                └──▶ Show (Laps)
 
- Zone "Finish line" (across the road, one way ▶) ── Crossed ▶ ──▶ Add (Counter "Lap", start 1, target 3)
+ Zone "Finish line" (across the road, one way ▶) ── Crossed ──▶ Add (Counter "Lap", start 1, target 3)
 
  Counter "Lap" ── Count ┄┄value┄┄▶ Panel "Laps" text "Lap {} of 3"   (on screen, top left)
                ├─ Reached target ──▶ Show (Panel "Final lap", which hides itself after 2 s)
@@ -61,7 +61,7 @@ The overhaul's rule holds: **a clean stage.** Nothing here shows in the game unl
 labels, ports and noodles show only for the selection and what it's noodled to.
 
 - **Zone:** the see-through box in the trigger colour, as today. A zone set to **One way** gets a big flat arrow on
-  its floor, the way through that counts as Crossed ▶. Never seen in the game: the chequered line the player sees is
+  its floor, the way through that counts as Crossed. Never seen in the game: the chequered line the player sees is
   the user's own paint or part, which is the point (the look and the logic are separate, so either can change).
 - **Counter and Timer (logic chips):** a small rounded badge standing in the world, with its icon (a tally, a
   clock) and its name; while testing it shows its live value ("2", "1.4 s"). Editor only, like zones. They go
@@ -91,7 +91,7 @@ Three different things join parts. Keeping them apart keeps each simple:
 | Ends | a pin on each part | an **output port** → an **input port** | a **readout port** → a **value port** |
 
 **Where ports are:** on the selected thing's **label**, not on its body: outputs down the label's right side
-(Entered ●, Crossed ▶ ●), inputs down its left (● Show, ● Hide). Drag from a port to another thing (its label pops
+(Entered ●, Crossed ●), inputs down its left (● Show, ● Hide). Drag from a port to another thing (its label pops
 open to show its ports as you come near) and let go on a port that fits: an event onto an input, a value onto a
 value port. A noodle that doesn't fit isn't made, and the island says why. Clicking a noodle selects it (Delete
 removes it); a noodle can have a **delay** (a pulse arrives later) as its own setting.
@@ -148,7 +148,7 @@ twice, and never lost when two fire at once.
 This is bigger than the `race` entry's M: it's the first slice of `triggers`, `flow`, `readouts`, `ui-core` and
 `hud`, each kept small but built so the full versions grow out of them rather than replace them:
 
-1. **Zone: One way and Crossed ▶/◀**, and "the player" meaning whatever the player drives. (S)
+1. **Zone: One way, sending Crossed and Crossed back**, and "the player" meaning whatever the player drives. (S) Built 2026-12-03.
 2. **Counter and Timer** chips, with their readouts. (M)
 3. **Value noodles** and ports on labels, beside today's wires; a delay on a noodle. (M)
 4. **Panel** with text rows (`{}` gaps) and buttons, on screen and in the world, on Bevy's own UI so the exported game
@@ -183,7 +183,7 @@ Drawn at https://claude.ai/artifact/X6vaj8YG5wpnoN3zbHFdcs.
 The user (2026-12-03): most games track every racer, but show only the player's own laps while racing, and
 everyone's places and times on a leaderboard at the end. The parts above grow into that without a "race manager":
 
-- **An event says who.** Every event carries who set it off (the zone's Crossed ▶ knows which car went through).
+- **An event says who.** Every event carries who set it off (the zone's Crossed knows which car went through).
   A zone's Sets off gains **Vehicles** (the player's and the AI's) beside Player and Anything.
 - **A counter can keep one count per racer.** A Counter setting, **Keeps: one count / one per racer**. Per racer,
   Add adds to whoever the pulse came from, and its events say who ("Went past target: Blue car"). Its readouts

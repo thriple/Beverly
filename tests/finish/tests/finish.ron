@@ -1,0 +1,15 @@
+// A finish line (race step 1): a one-way zone across the road's straight, wired Crossed -> raise the green flag and
+// Crossed back -> raise the red one. F twice starts the truck and W drives it along the straight (-X), the line's
+// way, through the line: the truck counts as the player while driven, so the green flag rises and the red stays.
+(
+    steps: [
+        (at: 0.5, shot: "start", expect: [Part("Flag", (-15, 0.5, -12), 0.05), Part("Back flag", (-12, 0.5, -12), 0.05)]),
+        (at: 0.6, press: ["F"]),
+        (at: 0.7, release: ["F"]),
+        (at: 0.8, press: ["F"]),
+        (at: 0.9, release: ["F"]),
+        (at: 1.8, press: ["W"]),
+        (at: 3.9, release: ["W"]),
+        (at: 4.3, shot: "crossed", expect: [Part("Truck", (-26.4, 0.06, -4), 0.5), Part("Flag", (-15, 4.5, -12), 0.05), Part("Back flag", (-12, 0.5, -12), 0.05)]),
+    ],
+)

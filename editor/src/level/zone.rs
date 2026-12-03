@@ -27,6 +27,10 @@ pub struct Zone {
     /// How far in from its sides (metres) its layers take full effect: they blend in over this.
     #[reflect(@Setting::feel("Edge", &["Sharp", "Soft", "Wide"], 0.0, 10.0, "m").section(ZONE).help("Its layers blend in over this distance from its sides"))]
     pub edge: f32,
+    /// A way through it (along its forward, -Z): crossing its middle that way sends Crossed, the other Crossed back.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[reflect(@Setting::toggle("One way").section(ZONE).help("Shows an arrow: going through its middle that way sends Crossed, the other way Crossed back (a finish line)"))]
+    pub one_way: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[reflect(@Setting::optional("Lighting", "Level's lighting", "Own lighting").section(ZONE_LIGHTING).help("Its own light while the camera is inside: an Interior with no sun, or a different fill"))]
     pub lighting: Option<ZoneLighting>,
@@ -36,11 +40,13 @@ pub struct Zone {
 }
 
 impl Default for Zone {
-    fn default() -> Self { Zone { who: Who::Player, edge: 1.0, lighting: None, gravity: None } }
+    fn default() -> Self { Zone { who: Who::Player, edge: 1.0, one_way: false, lighting: None, gravity: None } }
 }
 
 impl Zone {
     pub const OUTPUTS: [&str; 2] = ["Entered", "Left"];
+    /// What a one-way zone sends as well.
+    pub const CROSSINGS: [&str; 2] = ["Crossed", "Crossed back"];
 }
 
 /// A zone's light: no sun inside (Interior), and the fill light.
@@ -78,6 +84,18 @@ pub fn zone_weight(p: &Part, edge: f32, at: Vec3) -> f32 {
     let local = Quat::from_array(p.rot).inverse() * (at - Vec3::from(p.pos));
     let inside = (Vec3::from(p.size) * 0.5 - local.abs()).min_element();
     if inside < 0.0 { 0.0 } else if edge <= 0.0 { 1.0 } else { (inside / edge).min(1.0) }
+}
+
+/// Whether going from `from` to `to` passes through a zone part's middle (its local z = 0, within its width and
+/// height): Some(true) going its way (-Z), Some(false) the other. Taken as a segment, so a fast car is not missed.
+pub fn crossed(p: &Part, from: Vec3, to: Vec3) -> Option<bool> {
+    let inv = Quat::from_array(p.rot).inverse();
+    let (a, b) = (inv * (from - Vec3::from(p.pos)), inv * (to - Vec3::from(p.pos)));
+    let (past_a, past_b) = (a.z < 0.0, b.z < 0.0);
+    if past_a == past_b { return None; }
+    let at = a.lerp(b, a.z / (a.z - b.z));
+    let half = Vec3::from(p.size) * 0.5;
+    (at.x.abs() <= half.x && at.y.abs() <= half.y).then_some(past_b)
 }
 
 /// Whether `at` is inside a zone part's box.

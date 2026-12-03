@@ -866,15 +866,22 @@
    "name": "Race: start, laps and winner",
    "area": "Game layer",
    "status": "planned",
-   "effort": "M",
+   "effort": "XL",
    "needs": [
     "zones",
     "wires",
     "vehicle-drive"
    ],
-   "what": "What makes the track a game: a welcome screen in the middle of the game window with START, a 3-2-1 countdown before the vehicle can move, a finish line (a zone across the road) that counts laps (a setting, 3 by default) with a lap readout, and a WINNER overlay when the last lap is done; wired with noodles.",
-   "chunks": [],
-   "note": "Asked for by the user 2026-12-02 for the track game. Built on zones' enter events and wires; the general HUD, screens, triggers and counters (hud, screens, triggers, flow, variables) come later and take these over. Done means the user builds it from a new project in Beverly (placed parts, settings and noodles, no code for this game), exports it with File > Export and plays it to WINNER; checked by tests/track, built only through the MCP server and played to WINNER by the scripted test. Redesigned with the user 2026-12-03 (proposal, docs/race.md, awaiting the user's answers): not pre-made race elements but general parts strung together with noodles: Zone (One way, Crossed), Counter, Timer, Panel (text with value gaps and buttons, on screen or in the world), Hold / Let go on the player's controls; value noodles beside event noodles, ports on labels. That makes it the first slices of triggers, flow, readouts, ui-core and hud.",
+   "what": "What makes the track a game, built from general parts strung together with noodles (no pre-made race elements): a welcome panel with START, a 3-2-1 count-in before the vehicle can move, a one-way finish line that counts laps (Lap 1 of 3) and a WINNER panel when the last lap is done.",
+   "chunks": [
+    "Zone: One way, sending Crossed and Crossed back as something goes through its middle (a segment test, so a fast car is not missed), an arrow on its floor in the editor, and the player meaning whatever the player drives",
+    "Counter and Timer chips, with their readouts",
+    "Value noodles and ports on labels (ComfyUI style, dots drawn whole), and a delay on a noodle",
+    "Panel: text rows with value gaps and buttons, on screen (overlaid on the stage with handles and snapping, text styled in a hovering toolbar) or in the world, on Bevy UI",
+    "Hold / Let go on the player's controls, a Held-at-start setting, and Restart level",
+    "The race in tests/track through the MCP, played to WINNER, exported"
+   ],
+   "note": "Asked for by the user 2026-12-02 for the track game; redesigned with the user 2026-12-03 (docs/race.md, decided): general parts (Zone, Counter, Timer, Panel, Hold / Let go) with value noodles beside event noodles and ports on labels, the first slices of triggers, flow, readouts, ui-core and hud. Done means the user builds it from a new project in Beverly (placed parts, settings and noodles, no code), exports it and plays it to WINNER; checked by tests/track, built only through the MCP server. Part 1 built 2026-12-03 (tests/finish: the truck drives through a one-way line, Crossed raises one flag, Crossed back stays still; MCP: the Zone setting One way, the outputs listed per part).",
    "order": 46,
    "first_game": true,
    "stage": "The track game"
