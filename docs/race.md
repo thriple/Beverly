@@ -171,7 +171,8 @@ Answered by the user (2026-12-03):
 
 - **One Panel part with a Where setting** (concept A): an on-screen panel is overlaid on the stage inside the
   game-window frame with handles to size it and snapping to the window's middle, edges and corners.
-- **Text is styled in a floating bar** above the text being edited (as modern editors and chat apps do): font,
+- **Text is styled in a hovering toolbar** above the text being edited (as modern editors and chat apps do),
+  overlaid on the editor and free to sit outside the game-window frame (user, 2026-12-03): font,
   size, bold, italic, colour, alignment, and `{ }` to put in a value gap. Text is typed on the card itself; the
   side settings keep only the panel's own (where, size, background, rows).
 
