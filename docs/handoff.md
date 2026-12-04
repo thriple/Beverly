@@ -62,8 +62,11 @@ needs them.
    (the editor's view), `physics.rs` (its bodies), `player.rs` (`scattered` makes them in the game). Ground lines no
    longer lie on parts that move while playing (`pen::still`). MCP: `draw_shape` road, `list_shapes`. Test `tests/road`
    (a loop over no ground). Width uses today's word slider; the overhaul's scale notches come with its sliders.
-5. **`race`** (M): a START screen, a 3-2-1 countdown, a finish-line zone counting laps (3 by default) and a WINNER
-   overlay, built on zones' Entered events and wires.
+5. **`race`** (XL, 6 parts; design decided in `docs/race.md`, drawn on the canvas linked there): general parts strung
+   together with noodles, not pre-made race elements. Its build steps are section 9 there and the chunks in
+   features.json. Part 1 is built (Zone One way: Crossed / Crossed back by a segment test, the floor arrow, the driven
+   vehicle counts as the player; `tests/finish`). Next is part 2, Counter and Timer chips with their readouts.
+   Released only when all 6 parts are done.
 6. Then `overhaul` (XL, 6 parts), then `roadway-detail`, `sky` and terrain.
 
 ## How to work here
@@ -87,7 +90,7 @@ needs them.
 ## The user
 
 - They're not a programmer. Give short, plain replies, work in small playable steps, and ask when a choice is theirs.
-- Their latest words: "ok continue with the new plan" (roads, done, build 153). Next is `race`. They try builds from the Windows run's artifacts on the Actions tab when there's no
+- Their latest words: the panel's text style bar should hover over the editor like a floating toolbar, not be held inside the game window (done in docs/race.md and the canvas). Next is race part 2. They try builds from the Windows run's artifacts on the Actions tab when there's no
   release.
 - Nothing is waiting on them. The vehicle prototype is settled for now; more feedback on it may come.
 

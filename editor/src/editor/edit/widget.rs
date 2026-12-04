@@ -126,6 +126,17 @@ pub fn draw(mut ed: ResMut<Editor>, view: Res<View>, mut g: Gizmos, mut w: Gizmo
     sockets::draw(&ed, &view, &mut w);
     crate::editor::vehicles::draw(&ed, &view, &mut w);
     camera::draw(&ed, &view, &mut g, &mut w);
+    // a one-way zone: the line across its middle and an arrow its way, on its floor
+    for (p, _) in ed.level.zones().filter(|(_, z)| z.one_way) {
+        let (rot, half) = (Quat::from_array(p.rot), Vec3::from(p.size) * 0.5);
+        let at = |x: f32, z: f32| Vec3::from(p.pos) + rot * Vec3::new(x, -half.y + 0.05, z);
+        let col = Color::srgb_u8(0xFF, 0x7A, 0x1A);
+        let l = half.x.min(5.0) * 0.5;
+        w.line(at(-half.x, 0.0), at(half.x, 0.0), col);
+        w.line(at(0.0, l), at(0.0, -l), col);
+        w.line(at(-l * 0.5, -l * 0.5), at(0.0, -l), col);
+        w.line(at(l * 0.5, -l * 0.5), at(0.0, -l), col);
+    }
     // a selected Sound part: where it is heard at full volume, and how far it carries (as seen, and level)
     if let Some((p, f)) = ed.selected.and_then(|id| ed.level.get(id)).filter(|_| ed.placing.is_none()).and_then(|p| Some((p, ed.level.sounds.get(&p.sound.as_ref()?.sound)?))) {
         let c = Vec3::from(p.pos);
