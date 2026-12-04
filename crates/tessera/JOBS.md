@@ -95,12 +95,8 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
 8. 🔶 **Raster hooks (programmable raster).** In four parts:
    - Part 1, done 2026-12-03: the API, raster bins, culling grown by the reach, and hook clusters routed to the
      hardware rasterizer.
+   - Part 2, done 2026-12-04: each bin's hardware raster pipelines (main view, shadow views, fallback) run the hooks.
    - **Left:**
-     - Part 2: one hardware raster pipeline per bin (main view, shadow views, fallback), built from the hooks
-       shader. It runs `vertex_offset` in the vertex stage and `alpha_mask` in the fragment stage, with the
-       material's bind group bound, and the bins' clusters are drawn by their own pipelines. First find out how a
-       hooks shader of main's form (see *Wiring main needs*) compiles in a raster pipeline. Test:
-       `vg-render hooks` with a moving and a cut-out material, compared with the ordinary renderer.
      - Part 3: the material and resolve passes apply `vertex_offset` too, so shading, normals and derivatives
        follow the moved surface.
      - Part 4: per-bin software raster (the hook bins' small clusters back in the software rasterizer), with the
@@ -168,9 +164,17 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
     header.alpha_mask })` when its header declares hooks. The reach should be the same number main already adds to
     ordinary parts' bounds (`grow_bounds`). On virtual geometry the fork grows the bounds itself, divided by the
     instance's smallest scale, so main needs no `Aabb` change there.
-  - **Not settled yet:** how the hooks shader's text reaches the raster pipeline. Main already appends stage text
-    to a hooks shader (`VERTEX_STAGE`, `PREPASS_FRAGMENT`). The likely shape is that the fork exports the meshlet
-    raster stage as text for main to append in the same way. Part 2 will find out and write it here.
+  - **The raster stage (settled 2026-12-04):** main appends `bevy::pbr::experimental::meshlet::MESHLET_RASTER_STAGE`
+    to a hooks shader's text, after its `prelude` (`VERTEX_STAGE`, `PREPASS_FRAGMENT`), when the header declares
+    hooks. Its entry points compile only under `MESHLET_RASTER_HOOKS`, so main's own pipelines don't see them.
+    `vg-render hooks/mask/reach/shadow` build their shaders exactly this way, with main's `parse` and `prelude`.
+  - The fork compiles the hooks shader with `PREPASS_PIPELINE` set, as the depth passes do. So main's convention
+    holds: the shader's main-pass code goes under `@if(!PREPASS_PIPELINE)`. The material is at group 1 there
+    (`MATERIAL_BIND_GROUP = 1`), so `setting_*()` read the material's own values.
+  - **Limits main must keep in mind:**
+    - A material with hooks must not be bindless. Main's `ShaderLayer` isn't, so a `ShaderMaterial` isn't.
+    - The meshlet material passes draw only opaque materials, but main gives a cut-out shader `AlphaMode::Mask`.
+      Part 3 has to let masked materials with raster hooks through (the raster already did the cutting).
   - The meshlet material pass picks its pipeline by material type, not by each material's shader. So a
     `ShaderMaterial` on virtual geometry draws every instance with one fragment shader until that is keyed per
     material too. That belongs with main's wiring of `shaders` onto split meshes.
@@ -194,6 +198,47 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
 Bevy's meshlet path: `vg-render` saves a lit, shadowed picture of the test mesh. Slowly, so it is a correctness check,
 not a speed one.
+
+### 2026-12-04 (Guam): job 8, raster hooks, part 2 of 4 🔶
+- **Merge:** main's race part 1 (one-way zones) and the finish test project, no conflicts.
+- **Part 2 (this run):** the hooks run.
+  - **The contract:** the fork exports `MESHLET_RASTER_STAGE` for main to append to a hooks shader. Its vertex
+    stage calls `vertex_offset`, and its fragment stage calls `alpha_mask` and then writes the visibility buffer
+    (or, in fallback, the 32-bit targets). The helpers it calls live in a new fork library, `raster_hooks.wesl`:
+    world position, normal and UV of a cluster vertex, and the writes.
+  - **Pipelines:** `prepare_meshlet_raster_hook_pipelines` gives each bin three hardware raster pipelines: main
+    view (or the fallback's), shadow view, and directional shadow with unclipped depth. Each is built from the
+    hooks shader with the material's bind group at group 1. They are cached per shader, hooks, bin and material
+    type.
+  - **Drawing:** each bin draws in the same hardware pass as Bevy's pipeline, from the same cluster list, and keeps
+    only its own bin's clusters. Bevy's pipeline now skips hook clusters in every view. The raster layouts gained
+    the vertex normals and UVs and the instance raster bins.
+  - **Not yet:**
+    - The material pass still shades from the unmoved surface (part 3).
+    - Every bin's pipeline walks all hardware clusters. That costs vertex work per bin, and part 4 compacts the
+      clusters by bin.
+- **Checks of the new path** (each hooks shader built as main builds one, with the stage appended):
+  - `hooks`: the vertex offset is zero. The grid draws with 0 holes through its bin's pipeline.
+  - `mask`: the alpha mask cuts away x < 0. 0 pixels are drawn left of the middle, and the right half has 0 holes.
+    Only the bin's pipeline can cut, so this also shows Bevy's pipeline skips the bin's clusters.
+  - `reach`: the grid stands 2.6 below, out of view, and the vertex offset (2.6, from a `setting_lift()` value in
+    the material) lifts it. It draws exactly where `grid` does (same bounding box), with 0 holes.
+    - **Proof that the reach matters:** with the declared reach temporarily 0 and the offset unchanged, the grid
+      was culled and nothing drew (exit 1). The case was put back.
+  - `shadow`: the `mask` grid in front of an ordinary lit wall, with a sun up and to the right. Only the kept half
+    casts a shadow: 0 wall pixels in shadow far to the left, 17152 to the right. The picture was looked at: the
+    shadow ends at the cut edge.
+  - The same four cases pass in fallback, with the same numbers.
+- **Checks:**
+  - `vg-render`: draw, grid, hooks, mask, reach, shadow, tiling (0.77), colors (0.05), uv1 (0.44), unsupported,
+    msaa, device, and draw, grid, hooks, mask, reach, shadow, tiling, colors, uv1 with `fallback` (the same numbers),
+    all exit 0
+  - feature off: `cargo build` ✅, `cargo test` ✅ (128; main added one)
+  - `--features tessera`: `cargo build` ✅, `cargo test` ✅ (128)
+  - tessera crate tests ✅ (11); the fork's `raster_hooks` unit test ✅ (1)
+  - `tools/run-tests.sh` ✅ (all 31; main added one)
+- **Only the user's machine can show:** the hooks on a real card. The RTX card takes the full path; `vg-render mask`,
+  `reach` and `shadow` there, and with `fallback`, would show it.
 
 ### 2026-12-03 (Guam): job 8, raster hooks, part 1 of 4 🔶
 - **Merge:** main's race design, the road test project and the overhaul plan, no conflicts. Main's `CLAUDE.md` now

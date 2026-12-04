@@ -1,5 +1,6 @@
 use super::{
     pipelines::MeshletPipelines,
+    raster_hooks::{HookView, MeshletRasterHookBins},
     resource_manager::{
         FallbackTargets, MeshletViewBindGroups, MeshletViewResources, ResourceManager,
     },
@@ -81,6 +82,23 @@ pub fn meshlet_visibility_buffer_raster(
     // Tessera: the 32-bit fallback's main view rasterizes into its own targets (`fallback_targets`); its pipeline
     // slots hold 32-bit pipelines (`init_meshlet_pipelines`)
     let fallback = meshlet_view_resources.fallback_targets.as_ref();
+    // Tessera: the hook bins' raster pipelines for each kind of view (job 8), drawn with the view's hardware raster;
+    // a bin whose pipeline isn't ready yet is left out
+    let pipeline_cache = world.resource::<PipelineCache>();
+    let hook_bins = |view: HookView| -> Vec<(&RenderPipeline, &BindGroup)> {
+        world
+            .get_resource::<MeshletRasterHookBins>()
+            .map(|bins| {
+                bins.0
+                    .iter()
+                    .filter_map(|(ids, bind_group)| {
+                        Some((pipeline_cache.get_render_pipeline(ids[view as usize])?, bind_group))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let main_hook_bins = hook_bins(HookView::Main);
 
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
@@ -132,6 +150,7 @@ pub fn meshlet_visibility_buffer_raster(
         Some(camera),
         meshlet_view_resources.rightmost_slot,
         fallback,
+        &main_hook_bins,
     );
     ctx.command_encoder().pop_debug_group();
 
@@ -173,6 +192,7 @@ pub fn meshlet_visibility_buffer_raster(
         Some(camera),
         meshlet_view_resources.rightmost_slot,
         fallback,
+        &main_hook_bins,
     );
     ctx.command_encoder().pop_debug_group();
 
@@ -218,6 +238,11 @@ pub fn meshlet_visibility_buffer_raster(
             } else {
                 visibility_buffer_hardware_raster_shadow_view_pipeline
             };
+        let shadow_hook_bins = hook_bins(if let LightEntity::Directional { .. } = light_type {
+            HookView::ShadowUnclipped
+        } else {
+            HookView::Shadow
+        });
 
         ctx.command_encoder().push_debug_group(&format!(
             "meshlet_visibility_buffer_raster: {}",
@@ -259,6 +284,7 @@ pub fn meshlet_visibility_buffer_raster(
             None,
             meshlet_view_resources.rightmost_slot,
             None,
+            &shadow_hook_bins,
         );
         ctx.command_encoder().pop_debug_group();
 
@@ -300,6 +326,7 @@ pub fn meshlet_visibility_buffer_raster(
             None,
             meshlet_view_resources.rightmost_slot,
             None,
+            &shadow_hook_bins,
         );
         ctx.command_encoder().pop_debug_group();
 
@@ -553,6 +580,7 @@ fn raster_pass(
     camera: Option<&ExtractedCamera>,
     raster_cluster_rightmost_slot: u32,
     fallback: Option<&FallbackTargets>,
+    hook_bins: &[(&RenderPipeline, &BindGroup)],
 ) {
     // Tessera: no software rasterizer in the 32-bit fallback (every cluster goes to the hardware one)
     if let Some(visibility_buffer_software_raster_pipeline) =
@@ -644,6 +672,18 @@ fn raster_pass(
         &[view_offset.offset],
     );
     hardware_pass.draw_indirect(visibility_buffer_hardware_raster_indirect_args, 0);
+    // Tessera: each hook bin draws the same clusters and keeps only its own (`raster_hooks.wesl`)
+    for (pipeline, material_bind_group) in hook_bins {
+        hardware_pass.set_render_pipeline(pipeline);
+        hardware_pass.set_immediates(0, &raster_cluster_rightmost_slot.to_le_bytes());
+        hardware_pass.set_bind_group(
+            0,
+            &meshlet_view_bind_groups.visibility_buffer_raster,
+            &[view_offset.offset],
+        );
+        hardware_pass.set_bind_group(1, material_bind_group, &[]);
+        hardware_pass.draw_indirect(visibility_buffer_hardware_raster_indirect_args, 0);
+    }
     drop(hardware_pass);
 
     let mut fill_counts_pass = ctx

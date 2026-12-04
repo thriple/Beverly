@@ -224,6 +224,12 @@ struct MeshletInstanceRaster {
 @group(0) @binding(7) var meshlet_visibility_buffer: texture_storage_2d<r32uint, atomic>;
 @if(MESHLET_VISIBILITY_BUFFER_RASTER_PASS)
 @group(0) @binding(8) var<uniform> view: View;
+// Tessera: what the raster hooks read (job 8): vertex normals and UVs, and each instance's raster bin
+@if(MESHLET_VISIBILITY_BUFFER_RASTER_PASS) {
+@group(0) @binding(9) var<storage, read> meshlet_raster_vertex_normals: array<u32>;
+@group(0) @binding(10) var<storage, read> meshlet_raster_vertex_uvs: array<vec2<f32>>;
+@group(0) @binding(11) var<storage, read> meshlet_raster_instance_raster: array<MeshletInstanceRaster>;
+}
 
 // TODO: Load only twice, instead of 3x in cases where you load 3 indices per thread?
 @if(MESHLET_VISIBILITY_BUFFER_RASTER_PASS)

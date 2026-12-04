@@ -21,8 +21,11 @@ pub(crate) use self::{
     },
 };
 
-pub(crate) use self::raster_hooks::extract_meshlet_raster_hooks;
-pub use self::raster_hooks::{MeshletRasterHooks, MeshletRasterHooksByMaterial};
+pub(crate) use self::raster_hooks::{extract_meshlet_raster_hooks, prepare_meshlet_raster_hook_pipelines};
+pub use self::raster_hooks::{
+    HookView, MeshletRasterHookBins, MeshletRasterHooks, MeshletRasterHooksByMaterial,
+    MESHLET_RASTER_STAGE,
+};
 pub use self::asset::{
     MeshletMesh, MeshletMeshLoader, MeshletMeshSaveOrLoadError, MeshletMeshSaver,
     MESHLET_MESH_ASSET_VERSION,
@@ -164,6 +167,7 @@ impl Plugin for MeshletPlugin {
         load_shader_library!(app, "bindings.wesl");
         load_shader_library!(app, "visibility_buffer_resolve.wesl");
         load_shader_library!(app, "cull_shared.wesl");
+        load_shader_library!(app, "raster_hooks.wesl");
         embedded_asset!(app, "clear_visibility_buffer.wesl");
         embedded_asset!(app, "cull_instances.wesl");
         embedded_asset!(app, "cull_bvh.wesl");
@@ -203,6 +207,7 @@ impl Plugin for MeshletPlugin {
 
         render_app
             .init_resource::<MeshletRasterHooksByMaterial>()
+            .init_resource::<MeshletRasterHookBins>()
             .insert_resource(InstanceManager::new())
             .init_resource::<MeshletCpuTimes>()
             .add_systems(
@@ -231,6 +236,10 @@ impl Plugin for MeshletPlugin {
                     prepare_meshlet_per_frame_resources.in_set(RenderSystems::PrepareResources),
                     prepare_meshlet_view_bind_groups.in_set(RenderSystems::PrepareBindGroups),
                     queue_material_meshlet_meshes.in_set(RenderSystems::QueueMeshes),
+                    // Tessera: the hook bins' raster pipelines, once the queue system has given out the bins
+                    prepare_meshlet_raster_hook_pipelines
+                        .in_set(RenderSystems::QueueMeshes)
+                        .after(queue_material_meshlet_meshes),
                     prepare_material_meshlet_meshes_main_opaque_pass
                         .in_set(RenderSystems::QueueMeshes)
                         .before(queue_material_meshlet_meshes),

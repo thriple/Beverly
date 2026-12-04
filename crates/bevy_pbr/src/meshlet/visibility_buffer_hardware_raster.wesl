@@ -7,6 +7,7 @@ import package::{
         meshlet_raster_clusters,
         meshlet_previous_raster_counts,
         meshlet_visibility_buffer,
+        meshlet_raster_instance_raster,
         view,
         get_meshlet_triangle_count,
         get_meshlet_vertex_id,
@@ -28,6 +29,8 @@ fn vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_index) v
     let cluster_in_draw = meshlet_previous_raster_counts[1] + instance_index;
     let cluster_id = meshlet_raster_cluster_rightmost_slot - cluster_in_draw;
     let instanced_offset = meshlet_raster_clusters[cluster_id];
+    // Tessera: clusters of instances with raster hooks are drawn by their bin's own pipeline
+    if meshlet_raster_instance_raster[instanced_offset.instance_id].bin != 0u { return dummy_vertex(); }
     var meshlet = meshlets[instanced_offset.offset];
 
     let triangle_id = vertex_index / 3u;

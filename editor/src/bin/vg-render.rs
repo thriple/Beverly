@@ -11,12 +11,19 @@
 //! `TILING_MAX_DIFF`: the meshlet pass's texture gradients must follow the UV transform, or it picks the wrong mip
 //! level. `colors` compares the same way a plane whose vertex colours run red to green across and blue down it, and
 //! `uv1` one whose second UV set tiles the checker 4 times (the first doesn't), with the texture on that set: the
-//! meshlet pass must use the second set and its own gradients. `hooks` draws the `grid` with a material that declares
-//! raster hooks (`MeshletRasterHooks`): its clusters go to the hardware rasterizer instead, and there must still be no
-//! crack.
+//! meshlet pass must use the second set and its own gradients. The raster hooks (Tessera job 8): each draws the
+//! `grid` with a material whose shader is written as main's `shaders` feature writes one (`beverly::shader`'s header
+//! and prelude) with `MESHLET_RASTER_STAGE` appended. `hooks`: its vertex offset is zero, so its clusters go to its
+//! bin's hardware raster pipeline and must draw the grid without a crack. `mask`: its alpha mask cuts away everything
+//! left of x = 0, so the left half of the picture must be empty and the right half whole. `reach`: the grid stands
+//! out of view below the camera and its vertex offset lifts it into view, so it shows only if the offset runs and the
+//! culling grew its bounds by the declared reach. `shadow`: the `mask` grid in front of an ordinary lit wall, with a
+//! sun from up and to the right, so its shadow falls down and to the left: the cut-away half must cast none, so no
+//! wall pixel far to the left may be in shadow (and some to the right must be).
 use beverly::gpu::GpuCaps;
 use bevy::pbr::experimental::meshlet::{
     MeshletMesh, MeshletMesh3d, MeshletPlugin, MeshletRasterHooks, MESHLET_DEFAULT_VERTEX_POSITION_QUANTIZATION_FACTOR,
+    MESHLET_RASTER_STAGE,
 };
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::render::render_resource::AsBindGroup;
@@ -29,14 +36,33 @@ use std::time::Instant;
 /// were still black), and the culling needs last frame's depth.
 const SETTLE_FRAMES: u32 = 300;
 
-/// `hooks`: a material that declares raster hooks (the hooks don't run yet: Tessera job 8, part 1), with a reach.
+/// The raster hook cases: a material with a hooks shader and its settings, as main's `shaders` feature makes one.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
-struct DeclaresHooks {}
+struct HookTest {
+    #[uniform(100)]
+    values: beverly::shader::Values,
+    hooks: MeshletRasterHooks,
+}
 
-impl MaterialExtension for DeclaresHooks {
+impl MaterialExtension for HookTest {
     fn meshlet_raster_hooks(&self) -> Option<MeshletRasterHooks> {
-        Some(MeshletRasterHooks { shader: Handle::default(), vertex_offset: Some(0.5), alpha_mask: false })
+        Some(self.hooks.clone())
     }
+}
+
+/// The hooks shader of a raster hook case, in main's form: its header, its hooks, main's prelude and the fork's stage.
+fn hook_shader(case: &str) -> String {
+    let (header, hooks) = match case {
+        "mask" | "shadow" => ("// @raster alpha_mask\n", "fn alpha_mask(world: vec3<f32>, uv: vec2<f32>) -> f32 {\n    return select(1.0, 0.0, world.x < 0.0);\n}\n"),
+        "reach" => (
+            "// @setting lift \"Lift\" 0..5 = 2.6\n// @raster vertex_offset 2.6\n",
+            "fn vertex_offset(world: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {\n    return vec3<f32>(0.0, setting_lift(), 0.0);\n}\n",
+        ),
+        _ => ("// @raster vertex_offset 0.5\n", "fn vertex_offset(world: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {\n    return vec3<f32>(0.0);\n}\n"),
+    };
+    let src = format!("{header}{hooks}");
+    let parsed = beverly::shader::parse(&src).expect("hook test header");
+    format!("{src}{}{MESHLET_RASTER_STAGE}", beverly::shader::prelude(&parsed))
 }
 
 #[derive(Resource)]
@@ -48,6 +74,10 @@ struct Shot {
     check_holes: bool,
     /// `draw`: fail when nothing was drawn (a meshlet pipeline that failed to build only logs an error)
     check_drawn: bool,
+    /// `mask`: nothing drawn left of the middle, and the right half drawn whole
+    check_half: bool,
+    /// `shadow`: no wall in shadow on the left, some on the right
+    check_shadow: bool,
     /// `tiling`: the two cameras' images (meshlet, ordinary mesh), captured and compared instead of the window
     targets: Vec<Handle<Image>>,
     captured: Vec<Option<image::RgbImage>>,
@@ -209,15 +239,16 @@ fn main() -> AppExit {
         }),
         MeshletPlugin { cluster_buffer_slots: 1 << 16, supported: caps.virtual_geometry() && case != "unsupported", fallback },
     ))
-    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks", check_drawn: case == "draw", targets: vec![], captured: vec![] });
+    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: case == "draw", check_half: case == "mask", check_shadow: case == "shadow", targets: vec![], captured: vec![] });
     if case == "tiling" || case == "colors" || case == "uv1" {
         app.insert_resource(Comparing { colors: case == "colors", uv1: case == "uv1" }).add_systems(Startup, tiling_scene);
     } else {
-        app.add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, DeclaresHooks>>::default());
-        app.add_systems(Startup, move |mut commands: Commands, mut meshlets: ResMut<Assets<MeshletMesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut hooked: ResMut<Assets<ExtendedMaterial<StandardMaterial, DeclaresHooks>>>| {
+        app.add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, HookTest>>::default());
+        app.add_systems(Startup, move |mut commands: Commands, mut meshlets: ResMut<Assets<MeshletMesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut hooked: ResMut<Assets<ExtendedMaterial<StandardMaterial, HookTest>>>, mut shaders: ResMut<Assets<Shader>>, mut meshes: ResMut<Assets<Mesh>>| {
             // baked here, not before the app: the bake runs on Bevy's task pools
             let start = Instant::now();
-            let grid = case == "grid" || case == "hooks";
+            let hooks = matches!(case.as_str(), "hooks" | "mask" | "reach" | "shadow");
+            let grid = case == "grid" || hooks;
             let mesh = if grid { tessera::test_mesh::jittered_grid(160, 1) } else { tessera::test_mesh::test_mesh(8, 1) };
             let triangles = mesh.indices().map_or(0, |i| i.len() / 3);
             let made = start.elapsed();
@@ -228,8 +259,28 @@ fn main() -> AppExit {
                 commands.spawn((Camera3d::default(), Msaa::Off, Transform::from_xyz(0.0, 0.0, 3.2).looking_at(Vec3::ZERO, Vec3::Y)));
                 let flat = StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() };
                 let mut part = commands.spawn(MeshletMesh3d(meshlets.add(meshlet)));
-                if case == "hooks" {
-                    part.insert(MeshMaterial3d(hooked.add(ExtendedMaterial { base: flat, extension: DeclaresHooks {} })));
+                if hooks {
+                    let src = hook_shader(case.as_str());
+                    let header = beverly::shader::parse(&src).expect("hook test header");
+                    let shader = shaders.add(Shader::from_wesl(src, format!("vg-render/{case}.wesl")));
+                    let hooks = MeshletRasterHooks { shader, vertex_offset: header.vertex_offset, alpha_mask: header.alpha_mask };
+                    let values = beverly::shader::Values { v: beverly::shader::values(&header, &Default::default()) };
+                    part.insert(MeshMaterial3d(hooked.add(ExtendedMaterial { base: flat, extension: HookTest { values, hooks } })));
+                    // reach: out of view below until the vertex offset lifts it
+                    if case == "reach" {
+                        part.insert(Transform::from_xyz(0.0, -2.6, 0.0));
+                    }
+                    if case == "shadow" {
+                        commands.spawn((
+                            Mesh3d(meshes.add(Plane3d::new(Vec3::Z, Vec2::splat(4.0)))),
+                            MeshMaterial3d(materials.add(StandardMaterial { base_color: Color::srgb(0.2, 0.4, 0.9), ..default() })),
+                            Transform::from_xyz(0.0, 0.0, -1.0),
+                        ));
+                        commands.spawn((
+                            DirectionalLight { illuminance: 8000.0, shadow_maps_enabled: true, ..default() },
+                            Transform::from_xyz(0.3, 0.3, 1.0).looking_at(Vec3::ZERO, Vec3::Y),
+                        ));
+                    }
                 } else {
                     part.insert(MeshMaterial3d(materials.add(flat)));
                 }
@@ -273,7 +324,7 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
     }
     if shot.frame == SETTLE_FRAMES && shot.targets.is_empty() {
         let path = shot.path.clone();
-        let (check_holes, check_drawn) = (shot.check_holes, shot.check_drawn);
+        let (check_holes, check_drawn, check_half, check_shadow) = (shot.check_holes, shot.check_drawn, shot.check_half, shot.check_shadow);
         commands.spawn(Screenshot::primary_window()).observe(move |ev: On<ScreenshotCaptured>, mut shot: ResMut<Shot>| {
             let Some(rgb) = ev.image.clone().try_into_dynamic().ok().map(|i| i.to_rgb8()) else {
                 println!("screenshot {}: failed", path.display());
@@ -291,6 +342,16 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
                 let drawn = holes_inside(&rgb).is_some();
                 println!("drawn: {drawn}");
                 ok &= drawn;
+            }
+            if check_shadow {
+                let (left, right) = wall_in_shadow(&rgb);
+                println!("shadow: {left} wall pixels in shadow on the left (none expected), {right} on the right");
+                ok &= left == 0 && right > 100;
+            }
+            if check_half {
+                let (left, holes) = half_cut(&rgb);
+                println!("mask: {left} pixels drawn left of the middle, holes in the right half: {holes:?}");
+                ok &= left == 0 && holes == Some(0);
             }
             shot.saved = Some(ok);
         });
@@ -311,6 +372,23 @@ fn holes_inside(rgb: &image::RgbImage) -> Option<usize> {
     let (x0, x1) = (drawn.iter().map(|d| d.0).min()? + 2, drawn.iter().map(|d| d.0).max()?.checked_sub(2)?);
     let (y0, y1) = (drawn.iter().map(|d| d.1).min()? + 2, drawn.iter().map(|d| d.1).max()?.checked_sub(2)?);
     Some((y0..=y1).flat_map(|y| (x0..=x1).map(move |x| (x, y))).filter(|&(x, y)| *rgb.get_pixel(x, y) == background).count())
+}
+
+/// `shadow`: wall pixels in shadow (darker than 70% of the lit wall at the left edge) left of x = 300, and right of
+/// it. The grid is drawn flat and unlit, brighter than the wall, so it doesn't count.
+fn wall_in_shadow(rgb: &image::RgbImage) -> (usize, usize) {
+    let luma = |p: &image::Rgb<u8>| 0.3 * p[0] as f32 + 0.59 * p[1] as f32 + 0.11 * p[2] as f32;
+    let lit = luma(rgb.get_pixel(20, rgb.height() / 2));
+    let dark = rgb.enumerate_pixels().filter(|(_, _, p)| luma(p) < 0.7 * lit);
+    dark.fold((0, 0), |(l, r), (x, _, _)| if x < 300 { (l + 1, r) } else { (l, r + 1) })
+}
+
+/// `mask`: pixels drawn left of the middle column, and the holes inside what is drawn (None when nothing is).
+fn half_cut(rgb: &image::RgbImage) -> (usize, Option<usize>) {
+    let background = *rgb.get_pixel(0, 0);
+    // a column of slack for the edge at x = 0
+    let left = rgb.enumerate_pixels().filter(|(x, _, p)| *x + 1 < rgb.width() / 2 && **p != background).count();
+    (left, holes_inside(rgb))
 }
 
 /// The mean absolute difference, per colour channel, between the left and right halves of the picture.

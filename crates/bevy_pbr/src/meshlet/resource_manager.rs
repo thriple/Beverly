@@ -374,6 +374,10 @@ impl ResourceManager {
                         storage_buffer_read_only_sized(false, None),
                         texture_storage_2d(TextureFormat::R64Uint, StorageTextureAccess::Atomic),
                         uniform_buffer::<ViewUniform>(true),
+                        // Tessera: for the raster hooks: vertex normals and UVs, instance raster bins
+                        storage_buffer_read_only_sized(false, None),
+                        storage_buffer_read_only_sized(false, None),
+                        storage_buffer_read_only_sized(false, None),
                     ),
                 ),
             ),
@@ -391,6 +395,10 @@ impl ResourceManager {
                         storage_buffer_read_only_sized(false, None),
                         texture_storage_2d(TextureFormat::R32Uint, StorageTextureAccess::Atomic),
                         uniform_buffer::<ViewUniform>(true),
+                        // Tessera: for the raster hooks: vertex normals and UVs, instance raster bins
+                        storage_buffer_read_only_sized(false, None),
+                        storage_buffer_read_only_sized(false, None),
+                        storage_buffer_read_only_sized(false, None),
                     ),
                 ),
             ),
@@ -1336,6 +1344,9 @@ pub fn prepare_meshlet_view_bind_groups(
                     .as_entire_binding(),
                 &view_resources.visibility_buffer.default_view,
                 view_uniforms.clone(),
+                meshlet_mesh_manager.vertex_normals.binding(),
+                meshlet_mesh_manager.vertex_uvs.binding(),
+                instance_manager.instance_raster.binding().unwrap(),
             )),
         );
 

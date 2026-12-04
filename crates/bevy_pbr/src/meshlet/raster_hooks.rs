@@ -5,15 +5,63 @@
 //! into a raster bin of their own (one per material asset with hooks), their culling bounds grow by the hooks' reach,
 //! and their clusters are drawn by the hardware rasterizer.
 //!
-//! So far (part 1 of 4) only the bins, the reach and the routing exist: the hooks themselves don't run yet.
-use crate::Material;
-use bevy_asset::{Assets, Handle, UntypedAssetId};
+//! Each bin gets its own hardware raster pipeline, built from the hooks shader with [`MESHLET_RASTER_STAGE`] appended,
+//! with the material's bind group at group 1; it draws the view's hardware clusters and keeps only its bin's (job 8
+//! part 2: the main view, the 32-bit fallback and shadow views). The material passes don't run the hooks yet (part 3),
+//! nor the software rasterizer (part 4).
+use super::{instance_manager::InstanceManager, resource_manager::ResourceManager, MeshletFallback};
+use crate::{Material, PreparedMaterial};
+use bevy_asset::{AssetId, Assets, Handle, UntypedAssetId};
+use bevy_ecs::system::{Local, Res, ResMut};
 use bevy_ecs::{change_detection::DetectChanges, resource::Resource};
-use bevy_ecs::system::{Res, ResMut};
 use bevy_platform::collections::HashMap;
-use bevy_render::{render_resource::ShaderType, Extract};
-use bevy_shader::Shader;
+use bevy_render::{
+    erased_render_asset::ErasedRenderAssets,
+    material_bind_groups::MaterialBindGroupAllocators,
+    render_resource::{
+        BindGroup, CachedRenderPipelineId, ColorTargetState, ColorWrites, CompareFunction,
+        DepthBiasState, DepthStencilState, FragmentState, PipelineCache, RenderPipelineDescriptor,
+        ShaderType, StencilState, TextureFormat, VertexState,
+    },
+    Extract,
+};
+use bevy_shader::{Shader, ShaderDefVal};
+use bevy_utils::default;
 use core::any::TypeId;
+
+/// The raster stage for virtual geometry, to append to a shader that defines the hooks (as main's `shaders` feature
+/// appends its vertex and depth-pass stages). Its entry points are only compiled under `MESHLET_RASTER_HOOKS`, which
+/// only the meshlet hook raster pipelines set, so the shader's other pipelines don't see them.
+pub const MESHLET_RASTER_STAGE: &str = "
+// ---- Tessera: the raster stage on virtual geometry ----
+@if(MESHLET_RASTER_HOOKS)
+@vertex
+fn meshlet_raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_index) vertex_index: u32) -> bevy_pbr::meshlet::raster_hooks::HookOutput {
+    var v = bevy_pbr::meshlet::raster_hooks::hook_vertex(instance_index, vertex_index);
+@if(MESHLET_VERTEX_OFFSET) {
+    if v.drawn { v.world += vertex_offset(v.world, v.normal, v.uv); }
+}
+    return bevy_pbr::meshlet::raster_hooks::hook_output(v);
+}
+
+@if(MESHLET_RASTER_HOOKS && !MESHLET_FALLBACK)
+@fragment
+fn meshlet_raster_fragment(in: bevy_pbr::meshlet::raster_hooks::HookOutput) {
+@if(MESHLET_ALPHA_MASK) {
+    if alpha_mask(in.world_position, in.uv) < 0.5 { discard; }
+}
+    bevy_pbr::meshlet::raster_hooks::hook_write(in);
+}
+
+@if(MESHLET_RASTER_HOOKS && MESHLET_FALLBACK)
+@fragment
+fn meshlet_raster_fragment(in: bevy_pbr::meshlet::raster_hooks::HookOutput) -> bevy_pbr::meshlet::raster_hooks::HookFallbackOutput {
+@if(MESHLET_ALPHA_MASK) {
+    if alpha_mask(in.world_position, in.uv) < 0.5 { discard; }
+}
+    return bevy_pbr::meshlet::raster_hooks::hook_fallback_output(in);
+}
+";
 
 /// What a material's raster hooks need on virtual geometry.
 #[derive(Clone, Debug, PartialEq)]
@@ -114,10 +162,156 @@ impl RasterBins {
         }
     }
 
-    /// The material in each bin, from bin 1 (`None` for a free one). (Used by the raster passes from part 2.)
-    #[cfg(test)]
+    /// The material in each bin, from bin 1 (`None` for a free one).
     pub fn materials(&self) -> &[Option<UntypedAssetId>] {
         &self.bins
+    }
+}
+
+/// The views a hook bin draws in: the main view, a shadow view, and a directional light's (unclipped depth).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum HookView {
+    Main,
+    Shadow,
+    ShadowUnclipped,
+}
+
+/// Each hook bin's hardware raster pipelines (by [`HookView`]: main, shadow, unclipped shadow) and its material's
+/// bind group, for the raster node.
+#[derive(Resource, Default)]
+pub struct MeshletRasterHookBins(pub Vec<([CachedRenderPipelineId; 3], BindGroup)>);
+
+/// Builds (once per shader, hooks, bin and material type) each hook bin's hardware raster pipeline, and finds its
+/// material's bind group. A bin whose material isn't ready yet is left out this frame.
+pub(crate) fn prepare_meshlet_raster_hook_pipelines(
+    instance_manager: Res<InstanceManager>,
+    hooks: Res<MeshletRasterHooksByMaterial>,
+    render_materials: Res<ErasedRenderAssets<PreparedMaterial>>,
+    allocators: Res<MaterialBindGroupAllocators>,
+    resource_manager: Res<ResourceManager>,
+    fallback: Res<MeshletFallback>,
+    pipeline_cache: Res<PipelineCache>,
+    mut cache: Local<HashMap<(AssetId<Shader>, bool, bool, u32, TypeId), [CachedRenderPipelineId; 3]>>,
+    mut bins: ResMut<MeshletRasterHookBins>,
+) {
+    bins.0.clear();
+    for (index, material) in instance_manager.raster_bins.materials().iter().enumerate() {
+        let Some(material) = material else { continue };
+        let bin = index as u32 + 1;
+        let (Some(material_hooks), Some(prepared)) =
+            (hooks.0.get(material), render_materials.get(*material))
+        else {
+            continue;
+        };
+        let Some(bind_group) = allocators
+            .get(&material.type_id())
+            .and_then(|allocator| allocator.get(prepared.binding.group))
+            .and_then(|group| group.bind_group().cloned())
+        else {
+            continue;
+        };
+        let Some(material_layout) = prepared.properties.material_layout.clone() else {
+            continue;
+        };
+        let key = (
+            material_hooks.shader.id(),
+            material_hooks.vertex_offset.is_some(),
+            material_hooks.alpha_mask,
+            bin,
+            material.type_id(),
+        );
+        let pipelines = *cache.entry(key).or_insert_with(|| {
+            [HookView::Main, HookView::Shadow, HookView::ShadowUnclipped].map(|view| {
+                pipeline_cache.queue_render_pipeline(hook_raster_pipeline(
+                    material_hooks,
+                    bin,
+                    view,
+                    fallback.0,
+                    &resource_manager,
+                    material_layout.clone(),
+                ))
+            })
+        });
+        bins.0.push((pipelines, bind_group));
+    }
+}
+
+/// A hook bin's hardware raster pipeline for one kind of view: as Bevy's (in the 32-bit fallback's main view, as the
+/// fallback's), with the hooks shader's raster stage and the material at group 1.
+fn hook_raster_pipeline(
+    hooks: &MeshletRasterHooks,
+    bin: u32,
+    view: HookView,
+    fallback: bool,
+    resource_manager: &ResourceManager,
+    material_layout: bevy_render::render_resource::BindGroupLayoutDescriptor,
+) -> RenderPipelineDescriptor {
+    let main = view == HookView::Main;
+    // shadow views rasterize depth only, as Bevy's, in the fallback too
+    let fallback = fallback && main;
+    let mut defs: Vec<ShaderDefVal> = vec![
+        "MESHLET_RASTER_HOOKS".into(),
+        "MESHLET_VISIBILITY_BUFFER_RASTER_PASS".into(),
+        // the hooks shader's own main-pass code stays out, as in the depth passes (main's `shaders` convention)
+        "PREPASS_PIPELINE".into(),
+        ShaderDefVal::UInt("MESHLET_RASTER_BIN".into(), bin),
+        ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 1),
+    ];
+    if main {
+        defs.push("MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into());
+    }
+    if fallback {
+        defs.push("MESHLET_FALLBACK".into());
+    }
+    if hooks.vertex_offset.is_some() {
+        defs.push("MESHLET_VERTEX_OFFSET".into());
+    }
+    if hooks.alpha_mask {
+        defs.push("MESHLET_ALPHA_MASK".into());
+    }
+    let raster_layout = if fallback || !main {
+        resource_manager
+            .visibility_buffer_raster_shadow_view_bind_group_layout
+            .clone()
+    } else {
+        resource_manager
+            .visibility_buffer_raster_bind_group_layout
+            .clone()
+    };
+    let target = |format, write_mask| Some(ColorTargetState { format, blend: None, write_mask });
+    RenderPipelineDescriptor {
+        label: Some("meshlet_visibility_buffer_hardware_raster_hooks_pipeline".into()),
+        layout: vec![raster_layout, material_layout],
+        immediate_size: 4,
+        primitive: bevy_render::render_resource::PrimitiveState {
+            unclipped_depth: view == HookView::ShadowUnclipped,
+            ..default()
+        },
+        vertex: VertexState {
+            shader: hooks.shader.clone(),
+            shader_defs: defs.clone(),
+            entry_point: Some("meshlet_raster_vertex".into()),
+            ..default()
+        },
+        depth_stencil: fallback.then(|| DepthStencilState {
+            format: TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(CompareFunction::Greater),
+            stencil: StencilState::default(),
+            bias: DepthBiasState::default(),
+        }),
+        fragment: Some(FragmentState {
+            shader: hooks.shader.clone(),
+            shader_defs: defs,
+            entry_point: Some("meshlet_raster_fragment".into()),
+            targets: if fallback {
+                vec![target(TextureFormat::R32Uint, ColorWrites::ALL); 2]
+            } else {
+                vec![target(TextureFormat::R8Uint, ColorWrites::empty())]
+            },
+            constants: vec![],
+        }),
+        ..default()
     }
 }
 
