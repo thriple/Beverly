@@ -37,7 +37,14 @@ pub struct MeshletViewMaterialsMainOpaquePass(pub Vec<(u32, CachedRenderPipeline
 pub fn prepare_material_meshlet_meshes_main_opaque_pass(
     resource_manager: ResMut<ResourceManager>,
     mut instance_manager: ResMut<InstanceManager>,
-    mut cache: Local<HashMap<(MeshPipelineKey, TypeId), CachedRenderPipelineId>>,
+    // Tessera: and the hooks shader, for a material whose raster hooks move vertices
+    mut cache: Local<
+        HashMap<
+            (MeshPipelineKey, TypeId, Option<bevy_asset::AssetId<bevy_shader::Shader>>),
+            CachedRenderPipelineId,
+        >,
+    >,
+    raster_hooks: Res<super::MeshletRasterHooksByMaterial>,
     pipeline_cache: Res<PipelineCache>,
     material_pipeline: Res<MaterialPipeline>,
     mesh_pipeline: Res<MeshPipeline>,
@@ -167,12 +174,20 @@ pub fn prepare_material_meshlet_meshes_main_opaque_pass(
                 continue;
             };
 
+            // Tessera: a material whose raster hooks cut its edges out is masked; the raster pass did the cutting
+            let hooks = raster_hooks.0.get(&material_id);
+            let masked_by_hooks = matches!(material.properties.alpha_mode, AlphaMode::Mask(_))
+                && hooks.is_some_and(|hooks| hooks.alpha_mask);
             if material.properties.render_method != OpaqueRendererMethod::Forward
-                || material.properties.alpha_mode != AlphaMode::Opaque
+                || (material.properties.alpha_mode != AlphaMode::Opaque && !masked_by_hooks)
                 || material.properties.reads_view_transmission_texture
             {
                 continue;
             }
+            // Tessera: a material whose raster hooks move vertices shades the moved surface with its hooks shader
+            let moved_by = hooks
+                .filter(|hooks| hooks.vertex_offset.is_some())
+                .map(|hooks| hooks.shader.clone());
 
             let type_id = material_id.type_id();
             let Some(material_bind_group_allocator) = material_bind_group_allocators.get(&type_id)
@@ -180,7 +195,8 @@ pub fn prepare_material_meshlet_meshes_main_opaque_pass(
                 continue;
             };
 
-            let pipeline_id = if let Some(&id) = cache.get(&(view_key, type_id)) {
+            let cache_key = (view_key, type_id, moved_by.as_ref().map(Handle::id));
+            let pipeline_id = if let Some(&id) = cache.get(&cache_key) {
                 id
             } else {
                 let erased_key = ErasedMaterialPipelineKey {
@@ -208,6 +224,10 @@ pub fn prepare_material_meshlet_meshes_main_opaque_pass(
                 // Tessera: the 32-bit fallback's ids are R32Uint
                 if resource_manager.fallback {
                     shader_defs.push("MESHLET_FALLBACK".into());
+                }
+                if moved_by.is_some() {
+                    shader_defs.push("MESHLET_RASTER_HOOKS_MATERIAL".into());
+                    shader_defs.push("MESHLET_VERTEX_OFFSET".into());
                 }
 
                 let layout = mesh_pipeline.get_view_layout(view_key.into());
@@ -244,12 +264,16 @@ pub fn prepare_material_meshlet_meshes_main_opaque_pass(
                     }),
                     multisample: MultisampleState::default(),
                     fragment: Some(FragmentState {
-                        shader: match material.properties.get_shader(MeshletFragmentShader) {
-                            Some(shader) => shader.clone(),
-                            None => meshlet_pipelines.meshlet_mesh_material.clone(),
+                        shader: match (&moved_by, material.properties.get_shader(MeshletFragmentShader)) {
+                            (Some(hooks_shader), _) => hooks_shader.clone(),
+                            (None, Some(shader)) => shader.clone(),
+                            (None, None) => meshlet_pipelines.meshlet_mesh_material.clone(),
                         },
                         shader_defs,
-                        entry_point: material_fragment.entry_point,
+                        entry_point: match moved_by {
+                            Some(_) => Some("meshlet_material_fragment".into()),
+                            None => material_fragment.entry_point,
+                        },
                         targets: material_fragment.targets,
                         constants: material_fragment.constants,
                     }),
@@ -257,7 +281,7 @@ pub fn prepare_material_meshlet_meshes_main_opaque_pass(
                 };
 
                 let pipeline_id = pipeline_cache.queue_render_pipeline(pipeline_descriptor);
-                cache.insert((view_key, type_id), pipeline_id);
+                cache.insert(cache_key, pipeline_id);
                 pipeline_id
             };
 

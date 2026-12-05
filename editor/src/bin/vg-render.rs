@@ -19,11 +19,14 @@
 //! out of view below the camera and its vertex offset lifts it into view, so it shows only if the offset runs and the
 //! culling grew its bounds by the declared reach. `shadow`: the `mask` grid in front of an ordinary lit wall, with a
 //! sun from up and to the right, so its shadow falls down and to the left: the cut-away half must cast none, so no
-//! wall pixel far to the left may be in shadow (and some to the right must be).
+//! wall pixel far to the left may be in shadow (and some to the right must be). `moved` compares, as `tiling` does, a
+//! lit plane under a point light: as a meshlet mesh whose vertex offset tilts it up, and as an ordinary mesh tilted
+//! the same way on the CPU (its normals left as they were, as the hooks leave them): the meshlet material pass must
+//! shade the moved surface.
 use beverly::gpu::GpuCaps;
 use bevy::pbr::experimental::meshlet::{
     MeshletMesh, MeshletMesh3d, MeshletPlugin, MeshletRasterHooks, MESHLET_DEFAULT_VERTEX_POSITION_QUANTIZATION_FACTOR,
-    MESHLET_RASTER_STAGE,
+    MESHLET_RASTER_IMPORTS, MESHLET_RASTER_STAGE,
 };
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::render::render_resource::AsBindGroup;
@@ -50,7 +53,8 @@ impl MaterialExtension for HookTest {
     }
 }
 
-/// The hooks shader of a raster hook case, in main's form: its header, its hooks, main's prelude and the fork's stage.
+/// The hooks shader of a raster hook case, in main's form: the fork's imports, its header and hooks, main's prelude and
+/// the fork's stage.
 fn hook_shader(case: &str) -> String {
     let (header, hooks) = match case {
         "mask" | "shadow" => ("// @raster alpha_mask\n", "fn alpha_mask(world: vec3<f32>, uv: vec2<f32>) -> f32 {\n    return select(1.0, 0.0, world.x < 0.0);\n}\n"),
@@ -58,12 +62,24 @@ fn hook_shader(case: &str) -> String {
             "// @setting lift \"Lift\" 0..5 = 2.6\n// @raster vertex_offset 2.6\n",
             "fn vertex_offset(world: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {\n    return vec3<f32>(0.0, setting_lift(), 0.0);\n}\n",
         ),
+        "moved" => ("// @raster vertex_offset 0.4\n", MOVED_SHADER),
         _ => ("// @raster vertex_offset 0.5\n", "fn vertex_offset(world: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {\n    return vec3<f32>(0.0);\n}\n"),
     };
     let src = format!("{header}{hooks}");
     let parsed = beverly::shader::parse(&src).expect("hook test header");
-    format!("{src}{}{MESHLET_RASTER_STAGE}", beverly::shader::prelude(&parsed))
+    // Stands in for a change main's `shaders` must make (Tessera job 8 part 3, see JOBS.md): the meshlet material pass
+    // compiles the hooks shader to call its `vertex_offset`, so main's vertex stages stay out of it
+    let prelude = beverly::shader::prelude(&parsed)
+        .replace("@if(!PREPASS_PIPELINE)\n@vertex", "@if(!PREPASS_PIPELINE && !MESHLET_MESH_MATERIAL_PASS)\n@vertex")
+        .replace("@if(PREPASS_PIPELINE)\n@vertex", "@if(PREPASS_PIPELINE && !MESHLET_MESH_MATERIAL_PASS)\n@vertex");
+    format!("{MESHLET_RASTER_IMPORTS}{src}{prelude}{MESHLET_RASTER_STAGE}")
 }
+
+/// `moved`: tilts the plane up to the right (by at most 0.4, so the camera still looks down on all of it).
+const MOVED_SHADER: &str = "fn vertex_offset(world: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    return vec3<f32>(0.0, 0.4 * uv.x, 0.0);
+}
+";
 
 #[derive(Resource)]
 struct Shot {
@@ -78,6 +94,9 @@ struct Shot {
     check_half: bool,
     /// `shadow`: no wall in shadow on the left, some on the right
     check_shadow: bool,
+    /// Frames before the screenshot: `SETTLE_FRAMES`, more for a lit comparison (`moved`: lit pipelines compile slowly
+    /// on lavapipe)
+    settle: u32,
     /// `tiling`: the two cameras' images (meshlet, ordinary mesh), captured and compared instead of the window
     targets: Vec<Handle<Image>>,
     captured: Vec<Option<image::RgbImage>>,
@@ -93,6 +112,7 @@ const TILING_MAX_DIFF: f32 = 2.0;
 struct Comparing {
     colors: bool,
     uv1: bool,
+    moved: bool,
 }
 
 /// `tiling`: each camera's image size.
@@ -109,8 +129,36 @@ fn tiling_scene(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut hooked: ResMut<Assets<ExtendedMaterial<StandardMaterial, HookTest>>>,
+    mut shaders: ResMut<Assets<Shader>>,
 ) {
     let mut plane = Plane3d::default().mesh().size(2.0, 2.0).subdivisions(32).build();
+    // moved: the meshlet plane is moved by its hooks; the ordinary one is the same plane already moved
+    let moved = comparing.moved.then(|| {
+        let src = hook_shader("moved");
+        let header = beverly::shader::parse(&src).expect("moved header");
+        let shader = shaders.add(Shader::from_wesl(src, "vg-render/moved.wesl"));
+        let lit = StandardMaterial { base_color: Color::srgb(0.8, 0.8, 0.8), perceptual_roughness: 0.6, ..default() };
+        let values = beverly::shader::Values { v: beverly::shader::values(&header, &Default::default()) };
+        let meshlet = hooked.add(ExtendedMaterial {
+            base: lit.clone(),
+            extension: HookTest {
+                values,
+                hooks: MeshletRasterHooks { shader, vertex_offset: header.vertex_offset, alpha_mask: false },
+            },
+        });
+        let mut sloped = plane.clone();
+        let uvs = match sloped.attribute(Mesh::ATTRIBUTE_UV_0) {
+            Some(bevy::mesh::VertexAttributeValues::Float32x2(uvs)) => uvs.clone(),
+            _ => vec![],
+        };
+        if let Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) = sloped.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
+            for (p, [u, _]) in positions.iter_mut().zip(uvs) {
+                p[1] += 0.4 * u;
+            }
+        }
+        (meshlet, materials.add(lit), meshes.add(sloped))
+    });
     let material = if comparing.colors {
         // colours from the UVs: red to green across, blue down
         let uvs = match plane.attribute(Mesh::ATTRIBUTE_UV_0) {
@@ -159,7 +207,15 @@ fn tiling_scene(
             Transform::from_xyz(x, 0.5, 1.9).looking_at(Vec3::new(x, 0.0, -0.5), Vec3::Y),
         ));
         let at = Transform::from_xyz(x, 0.0, 0.0);
-        if i == 0 {
+        if let Some((meshlet_material, ordinary_material, sloped)) = &moved {
+            // a point light low over the plane, so the shading depends on where the moved surface is
+            commands.spawn((PointLight { intensity: 40_000.0, range: 6.0, ..default() }, Transform::from_xyz(x + 0.3, 0.7, 0.3)));
+            if i == 0 {
+                commands.spawn((MeshletMesh3d(meshlets.add(meshlet.clone())), MeshMaterial3d(meshlet_material.clone()), at));
+            } else {
+                commands.spawn((Mesh3d(sloped.clone()), MeshMaterial3d(ordinary_material.clone()), at));
+            }
+        } else if i == 0 {
             commands.spawn((MeshletMesh3d(meshlets.add(meshlet.clone())), MeshMaterial3d(material.clone()), at));
         } else {
             commands.spawn((Mesh3d(meshes.add(plane.clone())), MeshMaterial3d(material.clone()), at));
@@ -239,11 +295,11 @@ fn main() -> AppExit {
         }),
         MeshletPlugin { cluster_buffer_slots: 1 << 16, supported: caps.virtual_geometry() && case != "unsupported", fallback },
     ))
-    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: case == "draw", check_half: case == "mask", check_shadow: case == "shadow", targets: vec![], captured: vec![] });
-    if case == "tiling" || case == "colors" || case == "uv1" {
-        app.insert_resource(Comparing { colors: case == "colors", uv1: case == "uv1" }).add_systems(Startup, tiling_scene);
+    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: case == "draw", check_half: case == "mask", check_shadow: case == "shadow", settle: if case == "moved" { 3 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![] });
+    app.add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, HookTest>>::default());
+    if case == "tiling" || case == "colors" || case == "uv1" || case == "moved" {
+        app.insert_resource(Comparing { colors: case == "colors", uv1: case == "uv1", moved: case == "moved" }).add_systems(Startup, tiling_scene);
     } else {
-        app.add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, HookTest>>::default());
         app.add_systems(Startup, move |mut commands: Commands, mut meshlets: ResMut<Assets<MeshletMesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut hooked: ResMut<Assets<ExtendedMaterial<StandardMaterial, HookTest>>>, mut shaders: ResMut<Assets<Shader>>, mut meshes: ResMut<Assets<Mesh>>| {
             // baked here, not before the app: the bake runs on Bevy's task pools
             let start = Instant::now();
@@ -265,7 +321,9 @@ fn main() -> AppExit {
                     let shader = shaders.add(Shader::from_wesl(src, format!("vg-render/{case}.wesl")));
                     let hooks = MeshletRasterHooks { shader, vertex_offset: header.vertex_offset, alpha_mask: header.alpha_mask };
                     let values = beverly::shader::Values { v: beverly::shader::values(&header, &Default::default()) };
-                    part.insert(MeshMaterial3d(hooked.add(ExtendedMaterial { base: flat, extension: HookTest { values, hooks } })));
+                    // a cut-out shader's material is masked, as main's `shaders` makes it
+                    let base = if header.alpha_mask { StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), ..flat } } else { flat };
+                    part.insert(MeshMaterial3d(hooked.add(ExtendedMaterial { base, extension: HookTest { values, hooks } })));
                     // reach: out of view below until the vertex offset lifts it
                     if case == "reach" {
                         part.insert(Transform::from_xyz(0.0, -2.6, 0.0));
@@ -301,7 +359,7 @@ fn main() -> AppExit {
 /// Takes the screenshot once the view has settled, then exits once it's saved.
 fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter<AppExit>) {
     shot.frame += 1;
-    if shot.frame == SETTLE_FRAMES && !shot.targets.is_empty() {
+    if shot.frame == shot.settle && !shot.targets.is_empty() {
         for (i, target) in shot.targets.clone().into_iter().enumerate() {
             commands.spawn(Screenshot::image(target)).observe(move |ev: On<ScreenshotCaptured>, mut shot: ResMut<Shot>| {
                 shot.captured[i] = ev.image.clone().try_into_dynamic().ok().map(|i| i.to_rgb8());
@@ -322,7 +380,7 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
         ok &= difference <= TILING_MAX_DIFF;
         shot.saved = Some(ok);
     }
-    if shot.frame == SETTLE_FRAMES && shot.targets.is_empty() {
+    if shot.frame == shot.settle && shot.targets.is_empty() {
         let path = shot.path.clone();
         let (check_holes, check_drawn, check_half, check_shadow) = (shot.check_holes, shot.check_drawn, shot.check_half, shot.check_shadow);
         commands.spawn(Screenshot::primary_window()).observe(move |ev: On<ScreenshotCaptured>, mut shot: ResMut<Shot>| {
@@ -359,7 +417,7 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
     match shot.saved {
         Some(true) => _ = exit.write(AppExit::Success),
         Some(false) => _ = exit.write(AppExit::from_code(1)),
-        None if shot.frame > SETTLE_FRAMES + 120 => _ = exit.write(AppExit::from_code(1)),
+        None if shot.frame > shot.settle + 120 => _ = exit.write(AppExit::from_code(1)),
         None => {}
     }
 }

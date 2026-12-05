@@ -7,8 +7,9 @@
 //!
 //! Each bin gets its own hardware raster pipeline, built from the hooks shader with [`MESHLET_RASTER_STAGE`] appended,
 //! with the material's bind group at group 1; it draws the view's hardware clusters and keeps only its bin's (job 8
-//! part 2: the main view, the 32-bit fallback and shadow views). The material passes don't run the hooks yet (part 3),
-//! nor the software rasterizer (part 4).
+//! part 2: the main view, the 32-bit fallback and shadow views). A material whose hooks move vertices also gets its
+//! own main-pass material pipeline that shades the moved surface (part 3; not the prepasses yet). The software
+//! rasterizer doesn't run hooks (part 4).
 use super::{instance_manager::InstanceManager, resource_manager::ResourceManager, MeshletFallback};
 use crate::{Material, PreparedMaterial};
 use bevy_asset::{AssetId, Assets, Handle, UntypedAssetId};
@@ -28,6 +29,18 @@ use bevy_render::{
 use bevy_shader::{Shader, ShaderDefVal};
 use bevy_utils::default;
 use core::any::TypeId;
+
+/// Import statements to put at the top of a shader that defines the hooks, before its own (WESL wants imports
+/// first). The material-pass part of [`MESHLET_RASTER_STAGE`] uses these modules; they are written as imports, not
+/// only as paths in the stage, because Bevy finds the shader libraries a shader needs (and their constants, such
+/// as `MAX_CASCADES_PER_LIGHT`) from its import statements. Only the meshlet material pass for a material whose hooks
+/// move vertices (`MESHLET_RASTER_HOOKS_MATERIAL`) loads them.
+pub const MESHLET_RASTER_IMPORTS: &str = "// ---- Tessera: what the meshlet material pass needs ----
+@if(MESHLET_RASTER_HOOKS_MATERIAL)
+import bevy_pbr::meshlet::visibility_buffer_resolve;
+@if(MESHLET_RASTER_HOOKS_MATERIAL)
+import bevy_pbr::render::{forward_io, pbr_fragment, pbr_functions, pbr_types};
+";
 
 /// The raster stage for virtual geometry, to append to a shader that defines the hooks (as main's `shaders` feature
 /// appends its vertex and depth-pass stages). Its entry points are only compiled under `MESHLET_RASTER_HOOKS`, which
@@ -60,6 +73,44 @@ fn meshlet_raster_fragment(in: bevy_pbr::meshlet::raster_hooks::HookOutput) -> b
     if alpha_mask(in.world_position, in.uv) < 0.5 { discard; }
 }
     return bevy_pbr::meshlet::raster_hooks::hook_fallback_output(in);
+}
+
+// The material pass (`MESHLET_RASTER_HOOKS_MATERIAL`, set for a material whose hooks move vertices): the surface as
+// moved. A material's own meshlet fragment code can call `meshlet_vertex_output` too.
+@if(MESHLET_RASTER_HOOKS_MATERIAL)
+fn meshlet_vertex_output(frag_coord: vec4<f32>) -> visibility_buffer_resolve::VertexOutput {
+@if(MESHLET_VERTEX_OFFSET) {
+    let t = visibility_buffer_resolve::resolve_triangle_vertices(frag_coord);
+    return visibility_buffer_resolve::resolve_vertex_output_offset(frag_coord, array(
+        vertex_offset(t.world[0], t.normal[0], t.uv[0]),
+        vertex_offset(t.world[1], t.normal[1], t.uv[1]),
+        vertex_offset(t.world[2], t.normal[2], t.uv[2]),
+    ));
+}
+@if(!MESHLET_VERTEX_OFFSET) {
+    return visibility_buffer_resolve::resolve_vertex_output(frag_coord);
+}
+}
+
+// The standard material's lit look on the moved surface (as Bevy's `pbr.wesl` draws a meshlet mesh).
+@if(MESHLET_RASTER_HOOKS_MATERIAL)
+@fragment
+fn meshlet_material_fragment(@builtin(position) frag_coord: vec4<f32>) -> forward_io::FragmentOutput {
+    let in = meshlet_vertex_output(frag_coord);
+    var pbr_input = pbr_fragment::pbr_input_from_standard_material(in, true);
+    pbr_input.material.base_color = pbr_functions::alpha_discard(
+        pbr_input.material.flags,
+        pbr_input.material.alpha_cutoff,
+        pbr_input.material.base_color,
+    );
+    var out: forward_io::FragmentOutput;
+    if (pbr_input.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
+        out.color = pbr_functions::apply_pbr_lighting(pbr_input);
+    } else {
+        out.color = pbr_input.material.base_color;
+    }
+    out.color = pbr_functions::main_pass_post_lighting_processing(pbr_input, out.color);
+    return out;
 }
 ";
 

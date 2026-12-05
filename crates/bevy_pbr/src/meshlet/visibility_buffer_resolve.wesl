@@ -108,6 +108,41 @@ struct VertexOutput {
 /// Load the visibility buffer texture and resolve it into a VertexOutput.
 @if(MESHLET_MESH_MATERIAL_PASS)
 fn resolve_vertex_output(frag_coord: vec4<f32>) -> VertexOutput {
+    return resolve_vertex_output_offset(frag_coord, array(vec3(0.0), vec3(0.0), vec3(0.0)));
+}
+
+/// Tessera: the world positions, normals and UVs of the triangle at this pixel, for a material's raster hooks to
+/// work out its vertices' offsets (job 8).
+@if(MESHLET_MESH_MATERIAL_PASS)
+struct MeshletTriangleVertices {
+    world: array<vec3<f32>, 3>,
+    normal: array<vec3<f32>, 3>,
+    uv: array<vec2<f32>, 3>,
+}
+
+@if(MESHLET_MESH_MATERIAL_PASS)
+fn resolve_triangle_vertices(frag_coord: vec4<f32>) -> MeshletTriangleVertices {
+    let packed_ids = u32(textureLoad(meshlet_visibility_buffer, vec2<u32>(frag_coord.xy)).r);
+    let instanced_offset = meshlet_raster_clusters[packed_ids >> 7u];
+    var meshlet = meshlets[instanced_offset.offset];
+    let index_ids = meshlet.start_index_id + (extractBits(packed_ids, 0u, 7u) * 3u) + vec3(0u, 1u, 2u);
+    var instance_uniform = meshlet_instance_uniforms[instanced_offset.instance_id];
+    let world_from_local = affine3_to_square(instance_uniform.world_from_local);
+    var out: MeshletTriangleVertices;
+    for (var i = 0u; i < 3u; i++) {
+        let vertex = load_vertex(&meshlet, get_meshlet_vertex_id(index_ids[i]));
+        out.world[i] = mesh_position_local_to_world(world_from_local, vec4(vertex.position, 1.0)).xyz;
+        out.normal[i] = normal_local_to_world(vertex.normal, &instance_uniform);
+        out.uv[i] = vertex.uv;
+    }
+    return out;
+}
+
+/// Tessera: as `resolve_vertex_output`, with each of the triangle's vertices moved by an offset (world space): a
+/// material's raster hooks moved them in the raster pass, so the barycentrics, derivatives and world position come
+/// from the moved triangle. The normals stay the mesh's, as on ordinary meshes.
+@if(MESHLET_MESH_MATERIAL_PASS)
+fn resolve_vertex_output_offset(frag_coord: vec4<f32>, offsets: array<vec3<f32>, 3>) -> VertexOutput {
     let packed_ids = u32(textureLoad(meshlet_visibility_buffer, vec2<u32>(frag_coord.xy)).r);
     let cluster_id = packed_ids >> 7u;
     let instanced_offset = meshlet_raster_clusters[cluster_id];
@@ -125,9 +160,9 @@ fn resolve_vertex_output(frag_coord: vec4<f32>) -> VertexOutput {
     var instance_uniform = meshlet_instance_uniforms[instance_id];
 
     let world_from_local = affine3_to_square(instance_uniform.world_from_local);
-    let world_position_0 = mesh_position_local_to_world(world_from_local, vec4(vertex_0.position, 1.0));
-    let world_position_1 = mesh_position_local_to_world(world_from_local, vec4(vertex_1.position, 1.0));
-    let world_position_2 = mesh_position_local_to_world(world_from_local, vec4(vertex_2.position, 1.0));
+    let world_position_0 = mesh_position_local_to_world(world_from_local, vec4(vertex_0.position, 1.0)) + vec4(offsets[0], 0.0);
+    let world_position_1 = mesh_position_local_to_world(world_from_local, vec4(vertex_1.position, 1.0)) + vec4(offsets[1], 0.0);
+    let world_position_2 = mesh_position_local_to_world(world_from_local, vec4(vertex_2.position, 1.0)) + vec4(offsets[2], 0.0);
 
     let frag_coord_ndc = frag_coord_to_ndc(frag_coord).xy;
     let partial_derivatives = compute_partial_derivatives(
@@ -160,9 +195,9 @@ fn resolve_vertex_output(frag_coord: vec4<f32>) -> VertexOutput {
     var motion_vector: vec2<f32>;
 @if(PREPASS_FRAGMENT && MOTION_VECTOR_PREPASS) {
     let previous_world_from_local = affine3_to_square(instance_uniform.previous_world_from_local);
-    let previous_world_position_0 = mesh_position_local_to_world(previous_world_from_local, vec4(vertex_0.position, 1.0));
-    let previous_world_position_1 = mesh_position_local_to_world(previous_world_from_local, vec4(vertex_1.position, 1.0));
-    let previous_world_position_2 = mesh_position_local_to_world(previous_world_from_local, vec4(vertex_2.position, 1.0));
+    let previous_world_position_0 = mesh_position_local_to_world(previous_world_from_local, vec4(vertex_0.position, 1.0)) + vec4(offsets[0], 0.0);
+    let previous_world_position_1 = mesh_position_local_to_world(previous_world_from_local, vec4(vertex_1.position, 1.0)) + vec4(offsets[1], 0.0);
+    let previous_world_position_2 = mesh_position_local_to_world(previous_world_from_local, vec4(vertex_2.position, 1.0)) + vec4(offsets[2], 0.0);
     let previous_world_position = mat3x4(previous_world_position_0, previous_world_position_1, previous_world_position_2) * partial_derivatives.barycentrics;
     motion_vector = calculate_motion_vector(world_position, previous_world_position);
 }

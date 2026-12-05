@@ -96,9 +96,10 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
    - Part 1, done 2026-12-03: the API, raster bins, culling grown by the reach, and hook clusters routed to the
      hardware rasterizer.
    - Part 2, done 2026-12-04: each bin's hardware raster pipelines (main view, shadow views, fallback) run the hooks.
+   - Part 3, done 2026-12-05: the main-pass material pass shades the moved surface; masked materials with hooks are
+     shaded. (Still not done: the meshlet prepasses and deferred pass with moved vertices; they draw the unmoved
+     surface's normals and motion.)
    - **Left:**
-     - Part 3: the material and resolve passes apply `vertex_offset` too, so shading, normals and derivatives
-       follow the moved surface.
      - Part 4: per-bin software raster (the hook bins' small clusters back in the software rasterizer), with the
        clusters compacted by bin instead of each bin's draw skipping the others'.
    - A material can supply a WESL vertex-offset function, with its maximum distance for culling, and an alpha-mask function.
@@ -164,10 +165,31 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
     header.alpha_mask })` when its header declares hooks. The reach should be the same number main already adds to
     ordinary parts' bounds (`grow_bounds`). On virtual geometry the fork grows the bounds itself, divided by the
     instance's smallest scale, so main needs no `Aabb` change there.
-  - **The raster stage (settled 2026-12-04):** main appends `bevy::pbr::experimental::meshlet::MESHLET_RASTER_STAGE`
-    to a hooks shader's text, after its `prelude` (`VERTEX_STAGE`, `PREPASS_FRAGMENT`), when the header declares
-    hooks. Its entry points compile only under `MESHLET_RASTER_HOOKS`, so main's own pipelines don't see them.
-    `vg-render hooks/mask/reach/shadow` build their shaders exactly this way, with main's `parse` and `prelude`.
+  - **The raster stage (settled 2026-12-04, extended 2026-12-05):** for a hooks shader, main
+    - puts `bevy::pbr::experimental::meshlet::MESHLET_RASTER_IMPORTS` at the very top of the text (before the
+      shader's own imports: WESL wants imports first), and
+    - appends `MESHLET_RASTER_STAGE` after its `prelude` (`VERTEX_STAGE`, `PREPASS_FRAGMENT`).
+    The imports are conditional and the stage's entry points compile only under the meshlet passes' own flags
+    (`MESHLET_RASTER_HOOKS`, `MESHLET_RASTER_HOOKS_MATERIAL`), so main's pipelines don't see them. The imports are
+    statements, not paths in the stage, because Bevy finds the libraries (and their constants) a shader needs from
+    its import statements only. `vg-render hooks/mask/reach/shadow/moved` build their shaders this way, with main's
+    `parse` and `prelude`.
+  - **A change main's `shaders` must make (2026-12-05):** the meshlet material pass compiles a hooks shader (to call
+    its `vertex_offset`) with `MESHLET_MESH_MATERIAL_PASS` set, where Bevy's ordinary vertex functions don't exist.
+    So in `shader.rs`, `VERTEX_STAGE`'s two `beverly_vertex` need `&& !MESHLET_MESH_MATERIAL_PASS` added to their
+    `@if` (`@if(!PREPASS_PIPELINE && !MESHLET_MESH_MATERIAL_PASS)` and `@if(PREPASS_PIPELINE &&
+    !MESHLET_MESH_MATERIAL_PASS)`). A shader's own main-pass imports and `fragment` need the same (the docs and
+    `tests/shaders/assets/shaders/lean.wesl` say `@if(!PREPASS_PIPELINE)` today). `vg-render`'s `hook_shader`
+    makes exactly that replacement on main's prelude until main does.
+  - **On virtual geometry a material with a vertex offset is shaded by the fork's `meshlet_material_fragment`**
+    (in the stage): the standard material's lit look on the moved surface, not the shader's own `fragment`. To
+    give such a part its own look there, main's wiring can write a meshlet fragment that calls the stage's
+    `meshlet_vertex_output(frag_coord)` (the moved surface) and do what its `fragment` does.
+  - While trying `moved` against main's own `ShaderMaterial` in `vg-render`, its ordinary main pass couldn't find
+    `beverly_vertex` (with or without the change above). The test compares against a CPU-moved plane instead.
+    Whether that comes from how `vg-render` sets the material up (without main's `ShaderPlugin`, with an
+    `Assets::insert`ed shader) or from main itself wasn't found out; main's own scripted test (`tests/shaders`)
+    passes.
   - The fork compiles the hooks shader with `PREPASS_PIPELINE` set, as the depth passes do. So main's convention
     holds: the shader's main-pass code goes under `@if(!PREPASS_PIPELINE)`. The material is at group 1 there
     (`MATERIAL_BIND_GROUP = 1`), so `setting_*()` read the material's own values.
@@ -198,6 +220,47 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
 Bevy's meshlet path: `vg-render` saves a lit, shadowed picture of the test mesh. Slowly, so it is a correctness check,
 not a speed one.
+
+### 2026-12-05 (Guam): job 8, raster hooks, part 3 of 4 🔶
+- **Merge:** nothing new on main.
+- **Part 3 (this run):** the material pass shades the moved surface.
+  - `visibility_buffer_resolve.wesl`: Bevy's `resolve_vertex_output` now calls the new
+    `resolve_vertex_output_offset(frag_coord, offsets)` with zero offsets. That function moves the triangle's three
+    world positions (and the previous frame's, for motion vectors) before the barycentrics and derivatives are
+    worked out; normals stay the mesh's, as on ordinary meshes. A new `resolve_triangle_vertices` gives the hooks
+    their inputs.
+  - The stage gained `meshlet_vertex_output(frag_coord)` (calls `vertex_offset` for the triangle's three vertices)
+    and `meshlet_material_fragment` (the standard material's lit look on it, as Bevy's `pbr.wesl` draws meshlets).
+  - `prepare_material_meshlet_meshes_main_opaque_pass`: a material whose hooks move vertices gets its own pipeline
+    (cached by its hooks shader) with that entry point. A masked material whose hooks cut it out is let through
+    (the raster already cut it).
+  - `MESHLET_RASTER_IMPORTS`: the first try used paths in the stage, and the material pass failed (`constants` had
+    no `MAX_CASCADES_PER_LIGHT`). Bevy gathers a shader's libraries from its import statements only, so the stage
+    now comes with imports for main to put at the top.
+  - Found and written under *Wiring main needs*: main's vertex stages and a shader's own `fragment` must stay out
+    of the meshlet material pass. Without that, the material pass fails on `decompress_vertex`, which was tried.
+- **Checks of the new path:**
+  - **`moved`:** a lit plane under a point light, tilted up to the right by its vertex offset, compared with the
+    same plane tilted on the CPU as an ordinary mesh. They differ by 0.03 per channel (at most 2). The picture was
+    looked at: the light's falloff follows the tilt in both.
+    - **Proof:** with the offset temporarily left out of the material pass, they differed by 14.04 (exit 1). It
+      was put back.
+    - The first version tilted the plane above the camera and the ordinary half showed its culled back face, so
+      it now tilts sideways.
+  - **`mask`:** its material is now `AlphaMode::Mask(0.5)`, as main makes a cut-out shader's. Still 0 pixels on
+    the left and 0 holes, so the masked material is shaded (before, the material pass skipped it and nothing would
+    have shown).
+  - `hooks` and `reach` (vertex offsets on the unlit grid) now go through the hooks material pass and still draw
+    whole.
+- **Checks:**
+  - `vg-render`: draw, grid, hooks, mask, reach, shadow, moved (0.03), tiling (0.77), colors (0.05), uv1 (0.44),
+    unsupported, msaa, device, and draw, grid, hooks, mask, reach, shadow, moved, tiling, colors, uv1 with
+    `fallback` (the same numbers), all exit 0
+  - feature off: `cargo build` ✅, `cargo test` ✅ (128)
+  - `--features tessera`: `cargo build` ✅, `cargo test` ✅ (128)
+  - tessera crate tests ✅ (11); the fork's `raster_hooks` unit test ✅ (1)
+  - `tools/run-tests.sh` ✅ (all 31, main's `shaders` test among them)
+- **Only the user's machine can show:** `vg-render moved` (and the other hook cases) on the RTX card.
 
 ### 2026-12-04 (Guam): job 8, raster hooks, part 2 of 4 🔶
 - **Merge:** main's race part 1 (one-way zones) and the finish test project, no conflicts.

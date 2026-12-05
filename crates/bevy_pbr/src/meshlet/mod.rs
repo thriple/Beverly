@@ -24,7 +24,7 @@ pub(crate) use self::{
 pub(crate) use self::raster_hooks::{extract_meshlet_raster_hooks, prepare_meshlet_raster_hook_pipelines};
 pub use self::raster_hooks::{
     HookView, MeshletRasterHookBins, MeshletRasterHooks, MeshletRasterHooksByMaterial,
-    MESHLET_RASTER_STAGE,
+    MESHLET_RASTER_IMPORTS, MESHLET_RASTER_STAGE,
 };
 pub use self::asset::{
     MeshletMesh, MeshletMeshLoader, MeshletMeshSaveOrLoadError, MeshletMeshSaver,
