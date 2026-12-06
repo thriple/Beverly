@@ -12,7 +12,7 @@
 //! rasterizer doesn't run hooks (part 4).
 use super::{instance_manager::InstanceManager, resource_manager::ResourceManager, MeshletFallback};
 use crate::{Material, PreparedMaterial};
-use bevy_asset::{AssetId, Assets, Handle, UntypedAssetId};
+use bevy_asset::{load_embedded_asset, AssetId, AssetServer, Assets, Handle, UntypedAssetId};
 use bevy_ecs::system::{Local, Res, ResMut};
 use bevy_ecs::{change_detection::DetectChanges, resource::Resource};
 use bevy_platform::collections::HashMap;
@@ -20,7 +20,8 @@ use bevy_render::{
     erased_render_asset::ErasedRenderAssets,
     material_bind_groups::MaterialBindGroupAllocators,
     render_resource::{
-        BindGroup, CachedRenderPipelineId, ColorTargetState, ColorWrites, CompareFunction,
+        BindGroup, CachedComputePipelineId, CachedRenderPipelineId, ColorTargetState, ColorWrites,
+        CompareFunction, ComputePipelineDescriptor,
         DepthBiasState, DepthStencilState, FragmentState, PipelineCache, RenderPipelineDescriptor,
         ShaderType, StencilState, TextureFormat, VertexState,
     },
@@ -179,6 +180,10 @@ pub(crate) fn instance_raster(
     }
 }
 
+/// How many materials with raster hooks can have a bin of their own; past this, a material's hooks are ignored (it
+/// draws as without them) and a warning is logged.
+pub const MAX_RASTER_BINS: u32 = 255;
+
 /// Which raster bin each material with hooks is in: bin 0 is everything without hooks; a bin is freed when its
 /// material has no instances left, and the lowest free one is used next.
 #[derive(Default)]
@@ -188,16 +193,22 @@ pub(crate) struct RasterBins {
 }
 
 impl RasterBins {
-    /// The material's bin, taking a free one if it has none.
+    /// The material's bin, taking a free one if it has none (0, no bin, when all [`MAX_RASTER_BINS`] are taken).
     pub(crate) fn bin(&mut self, material: UntypedAssetId) -> u32 {
         if let Some(&bin) = self.lookup.get(&material) {
             return bin;
         }
         let index = match self.bins.iter().position(Option::is_none) {
             Some(free) => free,
-            None => {
+            None if self.bins.len() < MAX_RASTER_BINS as usize => {
                 self.bins.push(None);
                 self.bins.len() - 1
+            }
+            None => {
+                bevy_log::warn_once!(
+                    "Tessera: more than {MAX_RASTER_BINS} materials with raster hooks on meshlet meshes; the rest draw without their hooks"
+                );
+                return 0;
             }
         };
         self.bins[index] = Some(material);
@@ -227,10 +238,15 @@ pub enum HookView {
     ShadowUnclipped,
 }
 
-/// Each hook bin's hardware raster pipelines (by [`HookView`]: main, shadow, unclipped shadow) and its material's
-/// bind group, for the raster node.
+/// Each hook bin's number, hardware raster pipelines (by [`HookView`]: main, shadow, unclipped shadow) and its
+/// material's bind group, for the raster node; and the pipelines that sort the clusters by bin
+/// (`raster_bins.wesl`: `bin_offsets`, `bin_scatter`) with the number of bins they go up to.
 #[derive(Resource, Default)]
-pub struct MeshletRasterHookBins(pub Vec<([CachedRenderPipelineId; 3], BindGroup)>);
+pub struct MeshletRasterHookBins {
+    pub bins: Vec<(u32, [CachedRenderPipelineId; 3], BindGroup)>,
+    pub sort: Option<[CachedComputePipelineId; 2]>,
+    pub bin_count: u32,
+}
 
 /// Builds (once per shader, hooks, bin and material type) each hook bin's hardware raster pipeline, and finds its
 /// material's bind group. A bin whose material isn't ready yet is left out this frame.
@@ -243,9 +259,25 @@ pub(crate) fn prepare_meshlet_raster_hook_pipelines(
     fallback: Res<MeshletFallback>,
     pipeline_cache: Res<PipelineCache>,
     mut cache: Local<HashMap<(AssetId<Shader>, bool, bool, u32, TypeId), [CachedRenderPipelineId; 3]>>,
+    asset_server: Res<AssetServer>,
     mut bins: ResMut<MeshletRasterHookBins>,
 ) {
-    bins.0.clear();
+    bins.bins.clear();
+    bins.bin_count = instance_manager.raster_bins.materials().len() as u32;
+    if bins.sort.is_none() {
+        let shader = load_embedded_asset!(asset_server.as_ref(), "raster_bins.wesl");
+        let sort = |entry: &'static str| {
+            pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+                label: Some(format!("meshlet_raster_{entry}_pipeline").into()),
+                layout: vec![resource_manager.raster_bins_bind_group_layout.clone()],
+                immediate_size: 8,
+                shader: shader.clone(),
+                entry_point: Some(entry.into()),
+                ..default()
+            })
+        };
+        bins.sort = Some([sort("bin_offsets"), sort("bin_scatter")]);
+    }
     for (index, material) in instance_manager.raster_bins.materials().iter().enumerate() {
         let Some(material) = material else { continue };
         let bin = index as u32 + 1;
@@ -283,7 +315,7 @@ pub(crate) fn prepare_meshlet_raster_hook_pipelines(
                 ))
             })
         });
-        bins.0.push((pipelines, bind_group));
+        bins.bins.push((bin, pipelines, bind_group));
     }
 }
 

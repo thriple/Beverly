@@ -1,11 +1,12 @@
 //! Tessera: what a material's raster hooks run inside on virtual geometry (job 8). [`MESHLET_RASTER_STAGE`]
 //! (`raster_hooks.rs`), appended to a shader that defines the hooks, calls these from its raster entry points.
-//! Each hook bin's hardware raster pipeline draws the view's hardware clusters and keeps only its bin's.
+//! Each hook bin's hardware raster pipeline draws its own clusters: their slots, sorted by bin
+//! (`raster_bins.wesl`), from its indirect draw's first instance on.
 import package::meshlet::bindings::{
     meshlets,
     meshlet_instance_uniforms,
     meshlet_raster_clusters,
-    meshlet_previous_raster_counts,
+    meshlet_hook_raster_clusters,
     meshlet_raster_vertex_normals,
     meshlet_raster_vertex_uvs,
     meshlet_raster_instance_raster,
@@ -17,8 +18,6 @@ import package::meshlet::bindings::{
 };
 import bevy_render::maths::{affine3_to_square, mat2x4_f32_to_mat3x3_unpack};
 import bevy_render::utils::octahedral_decode_signed;
-
-var<immediate> meshlet_raster_cluster_rightmost_slot: u32;
 
 /// One vertex of this bin's clusters, before the vertex offset; `drawn` is false for another bin's cluster or a
 /// triangle past the cluster's end.
@@ -40,8 +39,8 @@ struct HookOutput {
 fn hook_vertex(instance_index: u32, vertex_index: u32) -> HookVertex {
     var out: HookVertex;
     out.drawn = false;
-    let cluster_in_draw = meshlet_previous_raster_counts[1] + instance_index;
-    let cluster_id = meshlet_raster_cluster_rightmost_slot - cluster_in_draw;
+    // the draw's instances are this bin's clusters (its first instance is where they start)
+    let cluster_id = meshlet_hook_raster_clusters[instance_index];
     let instanced_offset = meshlet_raster_clusters[cluster_id];
     if meshlet_raster_instance_raster[instanced_offset.instance_id].bin != constants::MESHLET_RASTER_BIN { return out; }
     var meshlet = meshlets[instanced_offset.offset];

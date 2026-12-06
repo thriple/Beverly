@@ -15,6 +15,7 @@ import package::meshlet::bindings::{
     meshlet_meshlet_cull_dispatch,
     meshlet_meshlet_cull_queue,
     meshlet_instance_raster,
+    meshlet_raster_bin_counts,
 };
 import package::meshlet::cull_shared::{
     ScreenAabb,
@@ -91,6 +92,9 @@ fn cull_clusters(@builtin(global_invocation_id) global_invocation_id: vec3<u32>)
     } else {
         // Append this cluster to the list for hardware rasterization
         buffer_slot = atomicAdd(&meshlet_hardware_raster_indirect_args.instance_count, 1u);
+        // Tessera: counted by raster bin, for sorting them by bin (`raster_bins.wesl`)
+        let bin = meshlet_instance_raster[instance_id].bin;
+        if bin != 0u { atomicAdd(&meshlet_raster_bin_counts[bin], 1u); }
         buffer_slot += meshlet_previous_raster_counts[1];
         buffer_slot = constants.rightmost_slot - buffer_slot;
     }

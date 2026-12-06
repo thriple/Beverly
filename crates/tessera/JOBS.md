@@ -92,16 +92,19 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
    - A hardware-only raster path that writes `cluster << 7 | triangle` into an R32Uint target with a normal depth test. It needs no 64-bit atomics, `SHADER_INT64` or `SUBGROUP`.
    - Chosen by `GpuCaps`, and it keeps the DAG LOD and the culling.
    - Test it on lavapipe even if the full path can't run there.
-8. 🔶 **Raster hooks (programmable raster).** In four parts:
+8. 🔶 **Raster hooks (programmable raster).** In five parts:
    - Part 1, done 2026-12-03: the API, raster bins, culling grown by the reach, and hook clusters routed to the
      hardware rasterizer.
    - Part 2, done 2026-12-04: each bin's hardware raster pipelines (main view, shadow views, fallback) run the hooks.
    - Part 3, done 2026-12-05: the main-pass material pass shades the moved surface; masked materials with hooks are
      shaded. (Still not done: the meshlet prepasses and deferred pass with moved vertices; they draw the unmoved
      surface's normals and motion.)
+   - Part 4, done 2026-12-06: the hardware clusters are sorted by bin, so each bin's draw covers only its own.
    - **Left:**
-     - Part 4: per-bin software raster (the hook bins' small clusters back in the software rasterizer), with the
-       clusters compacted by bin instead of each bin's draw skipping the others'.
+     - Part 5: per-bin software raster (the hook bins' small clusters back in the software rasterizer, sorted
+       by bin the same way). It needs the software raster's barycentrics to give `alpha_mask` its world position
+       and UV per pixel.
+     - Also left: the meshlet prepasses and deferred pass with moved vertices (see part 3).
    - A material can supply a WESL vertex-offset function, with its maximum distance for culling, and an alpha-mask function.
    - Clusters are sorted into bins by raster shader; each bin gets its own software and hardware raster pipelines and its own material pass.
    - Keep the hook signatures generic, so main's `shaders` feature can fill them from any project shader. Write the contract under *Wiring main needs*.
@@ -220,6 +223,44 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
 Bevy's meshlet path: `vg-render` saves a lit, shadowed picture of the test mesh. Slowly, so it is a correctness check,
 not a speed one.
+
+### 2026-12-06 (Guam): job 8, raster hooks, part 4 of 5 🔶
+- **Merge:** nothing new on main.
+- **Plan change:** the old part 4 (compacting by bin, plus a software rasterizer per bin) was two clear pieces.
+  Compacting is part 4; the software rasterizer is a new part 5.
+- **Part 4 (this run):** each bin's hardware raster pipeline now draws only its own clusters (before, every bin
+  walked all the hardware clusters and kept its own).
+  - `cull_clusters` counts each bin's hardware clusters (`meshlet_raster_bin_counts`) as it queues them.
+  - A new `raster_bins.wesl` runs before each hardware raster pass, in every view and only when bins exist:
+    - `bin_offsets` (one thread) turns the counts into each bin's start, writes each bin's indirect draw (count,
+      and first instance = start), resets the counts, and sizes the scatter dispatch.
+    - `bin_scatter` writes each hook cluster's slot into `hook_raster_clusters` at its bin's start.
+    - Each bin's pipeline then draws its range with `draw_indirect` (instance index = position in the sorted list),
+      and its vertex stage reads the cluster slot from there. The ids in the visibility buffer are still the
+      cluster slots, so resolve and the material passes are unchanged.
+  - **Buffers:** shared by all views, since their passes run one after another. Up to `MAX_RASTER_BINS` (255)
+    bins; past that a material draws without its hooks, with a warning. `hook_raster_clusters` is 4 bytes per
+    cluster slot.
+  - **Two wgpu rules met on the way:** immediates are set after the pipeline. The scatter pass can't have its own
+    indirect-dispatch buffer bound for writing, so it gets a second bind group with a stand-in buffer there.
+  - Bevy's default hardware pipeline still walks every hardware cluster and skips the hook ones. That's one pass,
+    not one per bin.
+- **Checks of the new path:**
+  - **New `bins` case:** two half-size grids at x = ±0.6, each with its own cut-out material (two bins), each
+    cutting its outer half. 0 pixels drawn outside the two inner halves, 0 holes in either, in full and fallback.
+  - **Proof that the sort alone is right:** each bin's vertex stage still checks that a cluster is its own, as a
+    safety, and that check would hide a bad sort. With it removed (temporarily), `bins` (full and fallback) and
+    `shadow` still passed. It was put back.
+  - hooks, mask, reach, shadow and moved pass as before (moved 0.03).
+- **Checks:**
+  - `vg-render`: draw, grid, hooks, mask, reach, shadow, moved (0.03), bins, tiling (0.77), colors (0.05), uv1
+    (0.44), unsupported, msaa, device, and all of draw to uv1 again with `fallback` (the same numbers), all exit 0
+  - feature off: `cargo build` ✅, `cargo test` ✅ (128)
+  - `--features tessera`: `cargo build` ✅, `cargo test` ✅ (128)
+  - tessera crate tests ✅ (11); the fork's `raster_hooks` unit test ✅ (1)
+  - `tools/run-tests.sh` ✅ (all 31)
+- **Only the user's machine can show:** how much the sort saves with many hook materials. `vg-bench` has no hook
+  materials yet; lavapipe is too slow to measure it meaningfully.
 
 ### 2026-12-05 (Guam): job 8, raster hooks, part 3 of 4 🔶
 - **Merge:** nothing new on main.

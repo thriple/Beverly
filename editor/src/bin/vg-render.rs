@@ -22,7 +22,8 @@
 //! wall pixel far to the left may be in shadow (and some to the right must be). `moved` compares, as `tiling` does, a
 //! lit plane under a point light: as a meshlet mesh whose vertex offset tilts it up, and as an ordinary mesh tilted
 //! the same way on the CPU (its normals left as they were, as the hooks leave them): the meshlet material pass must
-//! shade the moved surface.
+//! shade the moved surface. `bins`: two half-size grids at x = ±0.6, each with a material of its own that cuts away its
+//! outer half, so each raster bin draws only its own clusters: only the two inner halves may show.
 use beverly::gpu::GpuCaps;
 use bevy::pbr::experimental::meshlet::{
     MeshletMesh, MeshletMesh3d, MeshletPlugin, MeshletRasterHooks, MESHLET_DEFAULT_VERTEX_POSITION_QUANTIZATION_FACTOR,
@@ -57,6 +58,8 @@ impl MaterialExtension for HookTest {
 /// the fork's stage.
 fn hook_shader(case: &str) -> String {
     let (header, hooks) = match case {
+        "bins-left" => ("// @raster alpha_mask\n", "fn alpha_mask(world: vec3<f32>, uv: vec2<f32>) -> f32 {\n    return select(1.0, 0.0, world.x < -0.6);\n}\n"),
+        "bins-right" => ("// @raster alpha_mask\n", "fn alpha_mask(world: vec3<f32>, uv: vec2<f32>) -> f32 {\n    return select(1.0, 0.0, world.x > 0.6);\n}\n"),
         "mask" | "shadow" => ("// @raster alpha_mask\n", "fn alpha_mask(world: vec3<f32>, uv: vec2<f32>) -> f32 {\n    return select(1.0, 0.0, world.x < 0.0);\n}\n"),
         "reach" => (
             "// @setting lift \"Lift\" 0..5 = 2.6\n// @raster vertex_offset 2.6\n",
@@ -94,6 +97,8 @@ struct Shot {
     check_half: bool,
     /// `shadow`: no wall in shadow on the left, some on the right
     check_shadow: bool,
+    /// `bins`: only the two inner halves drawn, each whole
+    check_bins: bool,
     /// Frames before the screenshot: `SETTLE_FRAMES`, more for a lit comparison (`moved`: lit pipelines compile slowly
     /// on lavapipe)
     settle: u32,
@@ -295,7 +300,7 @@ fn main() -> AppExit {
         }),
         MeshletPlugin { cluster_buffer_slots: 1 << 16, supported: caps.virtual_geometry() && case != "unsupported", fallback },
     ))
-    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: case == "draw", check_half: case == "mask", check_shadow: case == "shadow", settle: if case == "moved" { 3 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![] });
+    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: case == "draw", check_half: case == "mask", check_shadow: case == "shadow", check_bins: case == "bins", settle: if case == "moved" { 3 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![] });
     app.add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, HookTest>>::default());
     if case == "tiling" || case == "colors" || case == "uv1" || case == "moved" {
         app.insert_resource(Comparing { colors: case == "colors", uv1: case == "uv1", moved: case == "moved" }).add_systems(Startup, tiling_scene);
@@ -303,7 +308,7 @@ fn main() -> AppExit {
         app.add_systems(Startup, move |mut commands: Commands, mut meshlets: ResMut<Assets<MeshletMesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut hooked: ResMut<Assets<ExtendedMaterial<StandardMaterial, HookTest>>>, mut shaders: ResMut<Assets<Shader>>, mut meshes: ResMut<Assets<Mesh>>| {
             // baked here, not before the app: the bake runs on Bevy's task pools
             let start = Instant::now();
-            let hooks = matches!(case.as_str(), "hooks" | "mask" | "reach" | "shadow");
+            let hooks = matches!(case.as_str(), "hooks" | "mask" | "reach" | "shadow" | "bins");
             let grid = case == "grid" || hooks;
             let mesh = if grid { tessera::test_mesh::jittered_grid(160, 1) } else { tessera::test_mesh::test_mesh(8, 1) };
             let triangles = mesh.indices().map_or(0, |i| i.len() / 3);
@@ -314,6 +319,23 @@ fn main() -> AppExit {
             if grid {
                 commands.spawn((Camera3d::default(), Msaa::Off, Transform::from_xyz(0.0, 0.0, 3.2).looking_at(Vec3::ZERO, Vec3::Y)));
                 let flat = StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() };
+                if case == "bins" {
+                    let mesh = meshlets.add(meshlet);
+                    for (side, x) in [("bins-left", -0.6), ("bins-right", 0.6)] {
+                        let src = hook_shader(side);
+                        let header = beverly::shader::parse(&src).expect("bins header");
+                        let shader = shaders.add(Shader::from_wesl(src, format!("vg-render/{side}.wesl")));
+                        let hooks = MeshletRasterHooks { shader, vertex_offset: None, alpha_mask: true };
+                        let values = beverly::shader::Values { v: beverly::shader::values(&header, &Default::default()) };
+                        let base = StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), ..flat.clone() };
+                        commands.spawn((
+                            MeshletMesh3d(mesh.clone()),
+                            MeshMaterial3d(hooked.add(ExtendedMaterial { base, extension: HookTest { values, hooks } })),
+                            Transform::from_xyz(x, 0.0, 0.0).with_scale(Vec3::splat(0.5)),
+                        ));
+                    }
+                    return;
+                }
                 let mut part = commands.spawn(MeshletMesh3d(meshlets.add(meshlet)));
                 if hooks {
                     let src = hook_shader(case.as_str());
@@ -382,7 +404,7 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
     }
     if shot.frame == shot.settle && shot.targets.is_empty() {
         let path = shot.path.clone();
-        let (check_holes, check_drawn, check_half, check_shadow) = (shot.check_holes, shot.check_drawn, shot.check_half, shot.check_shadow);
+        let (check_holes, check_drawn, check_half, check_shadow, check_bins) = (shot.check_holes, shot.check_drawn, shot.check_half, shot.check_shadow, shot.check_bins);
         commands.spawn(Screenshot::primary_window()).observe(move |ev: On<ScreenshotCaptured>, mut shot: ResMut<Shot>| {
             let Some(rgb) = ev.image.clone().try_into_dynamic().ok().map(|i| i.to_rgb8()) else {
                 println!("screenshot {}: failed", path.display());
@@ -400,6 +422,11 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
                 let drawn = holes_inside(&rgb).is_some();
                 println!("drawn: {drawn}");
                 ok &= drawn;
+            }
+            if check_bins {
+                let (outside, left, right) = bins_cut(&rgb);
+                println!("bins: {outside} pixels drawn outside the inner halves, holes in the left one {left:?}, in the right one {right:?}");
+                ok &= outside == 0 && left == Some(0) && right == Some(0);
             }
             if check_shadow {
                 let (left, right) = wall_in_shadow(&rgb);
@@ -430,6 +457,25 @@ fn holes_inside(rgb: &image::RgbImage) -> Option<usize> {
     let (x0, x1) = (drawn.iter().map(|d| d.0).min()? + 2, drawn.iter().map(|d| d.0).max()?.checked_sub(2)?);
     let (y0, y1) = (drawn.iter().map(|d| d.1).min()? + 2, drawn.iter().map(|d| d.1).max()?.checked_sub(2)?);
     Some((y0..=y1).flat_map(|y| (x0..=x1).map(move |x| (x, y))).filter(|&(x, y)| *rgb.get_pixel(x, y) == background).count())
+}
+
+/// `bins`: pixels drawn outside the two inner halves (x from -0.6 to 0.6 in the world, at 225 pixels a metre from the
+/// middle column, with 3 pixels' slack), and the holes inside each of the two drawn halves.
+fn bins_cut(rgb: &image::RgbImage) -> (usize, Option<usize>, Option<usize>) {
+    let background = *rgb.get_pixel(0, 0);
+    let middle = rgb.width() / 2;
+    let (lo, hi) = (middle - 135 - 3, middle + 135 + 3);
+    let outside = rgb.enumerate_pixels().filter(|(x, _, p)| **p != background && (*x < lo || *x > hi)).count();
+    let half = |left: bool| {
+        let mut part = rgb.clone();
+        for (x, _, p) in part.enumerate_pixels_mut() {
+            if (x < middle) != left {
+                *p = background;
+            }
+        }
+        holes_inside(&part)
+    };
+    (outside, half(true), half(false))
 }
 
 /// `shadow`: wall pixels in shadow (darker than 70% of the lit wall at the left edge) left of x = 300, and right of

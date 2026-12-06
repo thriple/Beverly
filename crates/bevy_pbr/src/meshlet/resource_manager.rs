@@ -74,6 +74,16 @@ pub struct ResourceManager {
     pub material_shade_bind_group_layout: BindGroupLayoutDescriptor,
     pub fill_counts_bind_group_layout: BindGroupLayoutDescriptor,
     pub remap_1d_to_2d_dispatch_bind_group_layout: Option<BindGroupLayoutDescriptor>,
+    /// Tessera: sorting the hardware clusters by raster bin (`raster_bins.wesl`): each bin's cluster count, cursor and
+    /// indirect draw (index = bin), the scatter pass's dispatch, and the clusters' slots sorted by bin
+    pub(crate) raster_bin_counts: Buffer,
+    pub(crate) raster_bin_cursors: Buffer,
+    pub raster_bin_draw_args: Buffer,
+    pub raster_bin_scatter_dispatch: Buffer,
+    /// Tessera: bound in its place for the scatter pass, which reads it as its indirect dispatch
+    raster_bin_scatter_dispatch_stand_in: Buffer,
+    pub(crate) hook_raster_clusters: Buffer,
+    pub raster_bins_bind_group_layout: BindGroupLayoutDescriptor,
     /// Tessera: drawing with the 32-bit fallback ([`super::MeshletPlugin::fallback`]): the material passes read the
     /// main view's ids from an R32Uint target
     pub fallback: bool,
@@ -82,6 +92,15 @@ pub struct ResourceManager {
 impl ResourceManager {
     pub fn new(cluster_buffer_slots: u32, render_device: &RenderDevice, fallback: bool) -> Self {
         // Tessera: the main view's picture is R32Uint ids in the 32-bit fallback
+        let bins = (super::raster_hooks::MAX_RASTER_BINS + 1) as u64;
+        let buffer = |label, size, usage| {
+            render_device.create_buffer(&BufferDescriptor {
+                label: Some(label),
+                size,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
         let ids_format = if fallback {
             TextureFormat::R32Uint
         } else {
@@ -282,6 +301,8 @@ impl ResourceManager {
                         storage_buffer_sized(false, None),
                         // Tessera: per-instance raster bin and reach
                         storage_buffer_read_only_sized(false, None),
+                        // Tessera: each raster bin's hardware cluster count
+                        storage_buffer_sized(false, None),
                     ),
                 ),
             ),
@@ -303,6 +324,8 @@ impl ResourceManager {
                         storage_buffer_read_only_sized(false, None),
                         // Tessera: per-instance raster bin and reach
                         storage_buffer_read_only_sized(false, None),
+                        // Tessera: each raster bin's hardware cluster count
+                        storage_buffer_sized(false, None),
                     ),
                 ),
             ),
@@ -378,6 +401,8 @@ impl ResourceManager {
                         storage_buffer_read_only_sized(false, None),
                         storage_buffer_read_only_sized(false, None),
                         storage_buffer_read_only_sized(false, None),
+                        // Tessera: the hardware clusters' slots sorted by raster bin
+                        storage_buffer_read_only_sized(false, None),
                     ),
                 ),
             ),
@@ -398,6 +423,8 @@ impl ResourceManager {
                         // Tessera: for the raster hooks: vertex normals and UVs, instance raster bins
                         storage_buffer_read_only_sized(false, None),
                         storage_buffer_read_only_sized(false, None),
+                        storage_buffer_read_only_sized(false, None),
+                        // Tessera: the hardware clusters' slots sorted by raster bin
                         storage_buffer_read_only_sized(false, None),
                     ),
                 ),
@@ -473,6 +500,45 @@ impl ResourceManager {
                 )
             },
             fallback,
+            raster_bin_counts: buffer("meshlet_raster_bin_counts", 4 * bins, BufferUsages::STORAGE),
+            raster_bin_cursors: buffer("meshlet_raster_bin_cursors", 4 * bins, BufferUsages::STORAGE),
+            raster_bin_draw_args: buffer(
+                "meshlet_raster_bin_draw_args",
+                16 * bins,
+                BufferUsages::STORAGE | BufferUsages::INDIRECT,
+            ),
+            raster_bin_scatter_dispatch: buffer(
+                "meshlet_raster_bin_scatter_dispatch",
+                12,
+                BufferUsages::STORAGE | BufferUsages::INDIRECT,
+            ),
+            raster_bin_scatter_dispatch_stand_in: buffer(
+                "meshlet_raster_bin_scatter_dispatch_stand_in",
+                12,
+                BufferUsages::STORAGE,
+            ),
+            hook_raster_clusters: buffer(
+                "meshlet_hook_raster_clusters",
+                4 * cluster_buffer_slots as u64,
+                BufferUsages::STORAGE,
+            ),
+            raster_bins_bind_group_layout: BindGroupLayoutDescriptor::new(
+                "meshlet_raster_bins_bind_group_layout",
+                &BindGroupLayoutEntries::sequential(
+                    ShaderStages::COMPUTE,
+                    (
+                        storage_buffer_read_only_sized(false, None),
+                        storage_buffer_read_only_sized(false, None),
+                        storage_buffer_read_only_sized(false, None),
+                        storage_buffer_read_only_sized(false, None),
+                        storage_buffer_sized(false, None),
+                        storage_buffer_sized(false, None),
+                        storage_buffer_sized(false, None),
+                        storage_buffer_sized(false, None),
+                        storage_buffer_sized(false, None),
+                    ),
+                ),
+            ),
             remap_1d_to_2d_dispatch_bind_group_layout: needs_dispatch_remap.then(|| {
                 BindGroupLayoutDescriptor::new(
                     "meshlet_remap_1d_to_2d_dispatch_bind_group_layout",
@@ -666,6 +732,8 @@ pub struct MeshletViewBindGroups {
     pub material_shade: Option<BindGroup>,
     pub remap_1d_to_2d_dispatch: Option<BindGroup>,
     pub fill_counts: BindGroup,
+    /// Tessera: sorting the hardware clusters by raster bin (for `bin_offsets`, for `bin_scatter`)
+    pub raster_bins: [BindGroup; 2],
 }
 
 // TODO: Cache things per-view and skip running this system / optimize this system
@@ -1270,6 +1338,7 @@ pub fn prepare_meshlet_view_bind_groups(
                     .as_entire_binding(),
                 view_resources.meshlet_cull_queue.as_entire_binding(),
                 instance_manager.instance_raster.binding().unwrap(),
+                resource_manager.raster_bin_counts.as_entire_binding(),
             )),
         );
 
@@ -1298,6 +1367,7 @@ pub fn prepare_meshlet_view_bind_groups(
                 view_resources.back_meshlet_cull_count.as_entire_binding(),
                 view_resources.meshlet_cull_queue.as_entire_binding(),
                 instance_manager.instance_raster.binding().unwrap(),
+                resource_manager.raster_bin_counts.as_entire_binding(),
             )),
         );
 
@@ -1347,6 +1417,7 @@ pub fn prepare_meshlet_view_bind_groups(
                 meshlet_mesh_manager.vertex_normals.binding(),
                 meshlet_mesh_manager.vertex_uvs.binding(),
                 instance_manager.instance_raster.binding().unwrap(),
+                resource_manager.hook_raster_clusters.as_entire_binding(),
             )),
         );
 
@@ -1458,6 +1529,38 @@ pub fn prepare_meshlet_view_bind_groups(
             )
         };
 
+        // Tessera: sorting this view's hardware clusters by raster bin (`raster_bins.wesl`): one bind group for
+        // `bin_offsets`, which writes the scatter pass's indirect dispatch, and one for `bin_scatter`, which reads it
+        // as such and so can't have it bound
+        let raster_bins = [
+            &resource_manager.raster_bin_scatter_dispatch,
+            &resource_manager.raster_bin_scatter_dispatch_stand_in,
+        ]
+        .map(|scatter_dispatch| {
+            render_device.create_bind_group(
+                "meshlet_raster_bins_bind_group",
+                &pipeline_cache
+                    .get_bind_group_layout(&resource_manager.raster_bins_bind_group_layout),
+                &BindGroupEntries::sequential((
+                    view_resources
+                        .visibility_buffer_hardware_raster_indirect_args
+                        .as_entire_binding(),
+                    resource_manager
+                        .visibility_buffer_raster_cluster_prev_counts
+                        .as_entire_binding(),
+                    resource_manager
+                        .visibility_buffer_raster_clusters
+                        .as_entire_binding(),
+                    instance_manager.instance_raster.binding().unwrap(),
+                    resource_manager.raster_bin_counts.as_entire_binding(),
+                    resource_manager.raster_bin_cursors.as_entire_binding(),
+                    resource_manager.raster_bin_draw_args.as_entire_binding(),
+                    scatter_dispatch.as_entire_binding(),
+                    resource_manager.hook_raster_clusters.as_entire_binding(),
+                )),
+            )
+        });
+
         let bind_groups = MeshletViewBindGroups {
             clear_visibility_buffer,
             first_instance_cull,
@@ -1475,6 +1578,7 @@ pub fn prepare_meshlet_view_bind_groups(
             material_shade,
             remap_1d_to_2d_dispatch,
             fill_counts,
+            raster_bins,
         };
         resource_manager
             .view_bind_groups

@@ -207,6 +207,11 @@ struct MeshletInstanceRaster {
 @group(0) @binding(13) var<storage, read> meshlet_instance_raster: array<MeshletInstanceRaster>;
 @if(MESHLET_CLUSTER_CULLING_PASS && !MESHLET_FIRST_CULLING_PASS)
 @group(0) @binding(11) var<storage, read> meshlet_instance_raster: array<MeshletInstanceRaster>;
+// Tessera: each raster bin's hardware cluster count (`raster_bins.wesl`), last in the cluster culling layouts
+@if(MESHLET_CLUSTER_CULLING_PASS && MESHLET_FIRST_CULLING_PASS)
+@group(0) @binding(14) var<storage, read_write> meshlet_raster_bin_counts: array<atomic<u32>>;
+@if(MESHLET_CLUSTER_CULLING_PASS && !MESHLET_FIRST_CULLING_PASS)
+@group(0) @binding(12) var<storage, read_write> meshlet_raster_bin_counts: array<atomic<u32>>;
 
 @if(MESHLET_VISIBILITY_BUFFER_RASTER_PASS) {
 @group(0) @binding(0) var<storage, read> meshlet_raster_clusters: array<InstancedOffset>; // Per cluster
@@ -229,6 +234,7 @@ struct MeshletInstanceRaster {
 @group(0) @binding(9) var<storage, read> meshlet_raster_vertex_normals: array<u32>;
 @group(0) @binding(10) var<storage, read> meshlet_raster_vertex_uvs: array<vec2<f32>>;
 @group(0) @binding(11) var<storage, read> meshlet_raster_instance_raster: array<MeshletInstanceRaster>;
+@group(0) @binding(12) var<storage, read> meshlet_hook_raster_clusters: array<u32>; // sorted by bin (`raster_bins.wesl`)
 }
 
 // TODO: Load only twice, instead of 3x in cases where you load 3 indices per thread?
