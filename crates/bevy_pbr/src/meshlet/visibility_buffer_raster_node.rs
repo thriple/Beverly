@@ -94,10 +94,12 @@ pub fn meshlet_visibility_buffer_raster(
             scatter: pipeline_cache.get_compute_pipeline(scatter)?,
             bin_count: bins.bin_count,
             draw_args: &world.resource::<ResourceManager>().raster_bin_draw_args,
+            software_dispatch: &world.resource::<ResourceManager>().raster_bin_software_dispatch,
             scatter_dispatch: &world.resource::<ResourceManager>().raster_bin_scatter_dispatch,
         })
     });
-    let hook_bins = |view: HookView| -> Vec<(u32, &RenderPipeline, &BindGroup)> {
+    // each bin's hardware pipeline for the view, and its software one (main view or shadow) when there is one
+    let hook_bins = |view: HookView| -> Vec<HookBin> {
         if sort.is_none() {
             return Vec::new();
         }
@@ -105,8 +107,15 @@ pub fn meshlet_visibility_buffer_raster(
             .map(|bins| {
                 bins.bins
                     .iter()
-                    .filter_map(|(bin, ids, bind_group)| {
-                        Some((*bin, pipeline_cache.get_render_pipeline(ids[view as usize])?, bind_group))
+                    .filter_map(|(bin, ids, software, bind_group)| {
+                        Some(HookBin {
+                            bin: *bin,
+                            hardware: pipeline_cache.get_render_pipeline(ids[view as usize])?,
+                            software: software.and_then(|ids| {
+                                pipeline_cache.get_compute_pipeline(ids[(view != HookView::Main) as usize])
+                            }),
+                            material: bind_group,
+                        })
                     })
                     .collect()
             })
@@ -598,7 +607,7 @@ fn raster_pass(
     camera: Option<&ExtractedCamera>,
     raster_cluster_rightmost_slot: u32,
     fallback: Option<&FallbackTargets>,
-    hook_bins: &[(u32, &RenderPipeline, &BindGroup)],
+    hook_bins: &[HookBin],
     sort: Option<&BinSort>,
 ) {
     // Tessera: sort this pass's hardware clusters by raster bin, for the bins' draws (`raster_bins.wesl`); whenever
@@ -646,6 +655,27 @@ fn raster_pass(
         software_pass
             .dispatch_workgroups_indirect(visibility_buffer_software_raster_indirect_args, 0);
         drop(software_pass);
+    }
+
+    // Tessera: each hook bin's software rasterizer, over its own small clusters (`raster_hooks.wesl`)
+    if let (Some(sort), false) = (sort, hook_bins.is_empty()) {
+        let mut pass = ctx
+            .command_encoder()
+            .begin_compute_pass(&ComputePassDescriptor {
+                label: Some("raster_software_hooks"),
+                timestamp_writes: None,
+            });
+        for hook_bin in hook_bins {
+            let Some(pipeline) = hook_bin.software else { continue };
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(
+                0,
+                &meshlet_view_bind_groups.visibility_buffer_raster,
+                &[view_offset.offset],
+            );
+            pass.set_bind_group(1, hook_bin.material, &[]);
+            pass.dispatch_workgroups_indirect(sort.software_dispatch, hook_bin.bin as u64 * 12);
+        }
     }
 
     // Tessera: in the 32-bit fallback the main view writes ids (`u32::MAX` where nothing is drawn), depth bits and
@@ -714,7 +744,7 @@ fn raster_pass(
     );
     hardware_pass.draw_indirect(visibility_buffer_hardware_raster_indirect_args, 0);
     // Tessera: each hook bin draws its own clusters (`raster_hooks.wesl`)
-    for (bin, pipeline, material_bind_group) in hook_bins {
+    for HookBin { bin, hardware: pipeline, material: material_bind_group, .. } in hook_bins {
         hardware_pass.set_render_pipeline(pipeline);
         hardware_pass.set_immediates(0, &raster_cluster_rightmost_slot.to_le_bytes());
         hardware_pass.set_bind_group(
@@ -798,11 +828,20 @@ fn resolve_material_depth(
     }
 }
 
-/// Tessera: the passes that sort the hardware clusters by raster bin, and the buffers the bins' draws read.
+/// Tessera: the passes that sort the clusters by raster bin, and the buffers the bins' draws and dispatches read.
 struct BinSort<'a> {
     offsets: &'a ComputePipeline,
     scatter: &'a ComputePipeline,
     bin_count: u32,
     draw_args: &'a Buffer,
+    software_dispatch: &'a Buffer,
     scatter_dispatch: &'a Buffer,
+}
+
+/// Tessera: a hook bin's raster pipelines for a view, and its material's bind group.
+struct HookBin<'a> {
+    bin: u32,
+    hardware: &'a RenderPipeline,
+    software: Option<&'a ComputePipeline>,
+    material: &'a BindGroup,
 }

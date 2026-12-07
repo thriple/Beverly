@@ -100,11 +100,9 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
      shaded. (Still not done: the meshlet prepasses and deferred pass with moved vertices; they draw the unmoved
      surface's normals and motion.)
    - Part 4, done 2026-12-06: the hardware clusters are sorted by bin, so each bin's draw covers only its own.
-   - **Left:**
-     - Part 5: per-bin software raster (the hook bins' small clusters back in the software rasterizer, sorted
-       by bin the same way). It needs the software raster's barycentrics to give `alpha_mask` its world position
-       and UV per pixel.
-     - Also left: the meshlet prepasses and deferred pass with moved vertices (see part 3).
+   - Part 5, done 2026-12-07: each bin has its own software rasterizer for its small clusters.
+   - **Left:** the meshlet prepasses and deferred pass with moved vertices (see part 3). This is now the last
+     piece of job 8. It is small but needs its own test (a normal prepass or deferred camera with a moved part).
    - A material can supply a WESL vertex-offset function, with its maximum distance for culling, and an alpha-mask function.
    - Clusters are sorted into bins by raster shader; each bin gets its own software and hardware raster pipelines and its own material pass.
    - Keep the hook signatures generic, so main's `shaders` feature can fill them from any project shader. Write the contract under *Wiring main needs*.
@@ -223,6 +221,50 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
 Bevy's meshlet path: `vg-render` saves a lit, shadowed picture of the test mesh. Slowly, so it is a correctness check,
 not a speed one.
+
+### 2026-12-07 (Guam): job 8, raster hooks, part 5 of 5 🔶 (one leftover)
+- **Merge:** nothing new on main.
+- **Part 5 (this run):** the small clusters of instances with raster hooks go back to the software rasterizer,
+  each bin with its own.
+  - **Routing:** `cull_clusters` sends hook clusters by size, as Bevy does for the rest (not in the fallback),
+    and counts the software ones per bin too (`BIN_SLOTS` on in the count buffer). They take software slots, so
+    the ids in the visibility buffer stay slots and resolve is unchanged. Bevy's own software rasterizer skips
+    them, as its hardware one already did.
+  - **Sorting:** `raster_bins.wesl` sorts them as it sorts the hardware ones. `bin_offsets` also writes each
+    bin's software range and dispatch (2D past 32768 clusters), reading Bevy's software count (from the 2D-remapped
+    count when `remap_1d_to_2d_dispatch` remapped it). `bin_scatter` walks both lists.
+  - **The rasterizer** (`meshlet_raster_software` in the stage; helpers `hook_sw_*` in `raster_hooks.wesl`): one
+    workgroup per cluster, as Bevy's.
+    - The vertices are loaded and `vertex_offset` moves each; their screen position, world position and UV go
+      into workgroup memory.
+    - Then one thread per triangle runs the same fixed-point edge test and top-left rule as Bevy's (job 3), over
+      the triangle's bounding box (clusters here are at most 64 pixels across). At each covered pixel it works
+      out the barycentrics, calls `alpha_mask` with the interpolated world position and UV, and writes the
+      visibility buffer (64-bit with ids in the main view, depth in shadow views).
+    - Bevy's scanline shortcut is left out: a bounding-box loop is simpler and the clusters are small.
+  - **Pipelines:** each bin gets two compute pipelines (main view, shadow view). None in the fallback, which has
+    no software rasterizer. The material's bind group is bound at group 1, as for the hardware ones; Bevy's
+    material layouts are visible to compute too.
+- **Checks of the new path:** the test grids are all small clusters, so hooks, mask, reach, bins and shadow now
+  go through the bins' software rasterizers and all pass as before (0 holes; mask 0 on the left; bins 0
+  outside; shadow 0 on the left, 17152 on the right). `moved`'s plane is in larger clusters and still matches
+  (0.03).
+  - **Proof that the software path draws them:** with the hooks' hardware stage made to draw nothing
+    (temporarily), mask, reach and bins still passed whole. Their clusters were all cut, moved and drawn by the
+    bins' software rasterizers.
+    - `shadow` then showed no shadow at all: in the light's view the grid's clusters are bigger than 64 pixels,
+      so they go to hardware. So the shadow-view software pipeline compiles (no shader error was logged) but no
+      test draws with it yet.
+    - The change was put back.
+- **Checks:**
+  - `vg-render`: draw, grid, hooks, mask, reach, shadow, moved (0.03), bins, tiling (0.77), colors (0.05), uv1
+    (0.44), unsupported, msaa, device, and all of draw to uv1 again with `fallback` (the same numbers), all exit 0
+  - feature off: `cargo build` ✅, `cargo test` ✅ (128)
+  - `--features tessera`: `cargo build` ✅, `cargo test` ✅ (128)
+  - tessera crate tests ✅ (11); the fork's `raster_hooks` unit test ✅ (1)
+  - `tools/run-tests.sh` ✅ (all 31)
+- **Only the user's machine can show:** whether the bins' software rasterizer is as fast as Bevy's for small
+  clusters there. It has no scanline shortcut and no subgroups; lavapipe can't say.
 
 ### 2026-12-06 (Guam): job 8, raster hooks, part 4 of 5 🔶
 - **Merge:** nothing new on main.

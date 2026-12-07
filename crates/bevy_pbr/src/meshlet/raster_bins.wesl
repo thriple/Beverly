@@ -1,7 +1,7 @@
-//! Tessera: sorts the hardware raster pass's clusters by raster bin (job 8 part 4), so each bin's raster pipeline draws
-//! only its own clusters. `cull_clusters` counted each bin's; `bin_offsets` turns the counts into each bin's place in
-//! `hook_clusters` and its indirect draw, and `bin_scatter` writes each cluster's slot (its index in
-//! `meshlet_raster_clusters`) there.
+//! Tessera: sorts the raster pass's clusters by raster bin (job 8 parts 4 and 5), so each bin's raster pipelines draw
+//! only its own clusters. `cull_clusters` counted each bin's hardware and software clusters; `bin_offsets` turns the
+//! counts into each bin's place in `hook_clusters` (and `hook_software_clusters`) and its indirect draw (and dispatch),
+//! and `bin_scatter` writes each cluster's slot (its index in `meshlet_raster_clusters`) there.
 import package::meshlet::bindings::{InstancedOffset, MeshletInstanceRaster};
 
 struct DrawArgs {
@@ -26,6 +26,22 @@ struct DispatchArgs {
 @group(0) @binding(6) var<storage, read_write> bin_args: array<DrawArgs>;
 @group(0) @binding(7) var<storage, read_write> scatter_dispatch: DispatchArgs;
 @group(0) @binding(8) var<storage, read_write> hook_clusters: array<u32>;
+@group(0) @binding(9) var<storage, read> software_args: DispatchArgs;
+@group(0) @binding(10) var<storage, read> software_cluster_count: u32;
+@group(0) @binding(11) var<storage, read_write> bin_software_dispatch: array<DispatchArgs>;
+@group(0) @binding(12) var<storage, read_write> bin_software_ranges: array<vec2<u32>>;
+@group(0) @binding(13) var<storage, read_write> hook_software_clusters: array<u32>;
+
+/// Where the software counts and cursors start (`MAX_RASTER_BINS` + 1, `raster_hooks.rs`).
+const BIN_SLOTS: u32 = 256u;
+/// A bin's software dispatch is two-dimensional past this many clusters.
+const DISPATCH_ROW: u32 = 32768u;
+
+/// This pass's software cluster count: Bevy's dispatch, unless `remap_1d_to_2d_dispatch.wesl` made it 2D.
+fn software_count() -> u32 {
+    if software_args.y > 1u { return software_cluster_count; }
+    return software_args.x;
+}
 
 struct Constants {
     rightmost_slot: u32,
@@ -45,16 +61,38 @@ fn bin_offsets() {
         bin_counts[bin] = 0u;
         atomicStore(&bin_cursors[bin], 0u);
     }
-    scatter_dispatch = DispatchArgs((hardware_args.instance_count + 63u) / 64u, 1u, 1u);
+    var software_offset = 0u;
+    for (var bin = 1u; bin <= constants.bins; bin++) {
+        let count = bin_counts[BIN_SLOTS + bin];
+        bin_software_ranges[bin] = vec2(software_offset, count);
+        bin_software_dispatch[bin] = DispatchArgs(min(count, DISPATCH_ROW), (count + DISPATCH_ROW - 1u) / DISPATCH_ROW, 1u);
+        software_offset += count;
+        bin_counts[BIN_SLOTS + bin] = 0u;
+        atomicStore(&bin_cursors[BIN_SLOTS + bin], 0u);
+    }
+    let most = max(hardware_args.instance_count, software_count());
+    scatter_dispatch = DispatchArgs((most + 63u) / 64u, 1u, 1u);
 }
 
 @compute
 @workgroup_size(64, 1, 1)
 fn bin_scatter(@builtin(global_invocation_id) global_id: vec3<u32>) {
-    if global_id.x >= hardware_args.instance_count { return; }
-    let slot = constants.rightmost_slot - (previous_counts[1] + global_id.x);
-    let bin = instance_raster[raster_clusters[slot].instance_id].bin;
-    if bin == 0u || bin > constants.bins { return; }
-    let index = bin_args[bin].first_instance + atomicAdd(&bin_cursors[bin], 1u);
-    hook_clusters[index] = slot;
+    // the hardware clusters, from the right
+    if global_id.x < hardware_args.instance_count {
+        let slot = constants.rightmost_slot - (previous_counts[1] + global_id.x);
+        let bin = instance_raster[raster_clusters[slot].instance_id].bin;
+        if bin != 0u && bin <= constants.bins {
+            let index = bin_args[bin].first_instance + atomicAdd(&bin_cursors[bin], 1u);
+            hook_clusters[index] = slot;
+        }
+    }
+    // the software ones, from the left
+    if global_id.x < software_count() {
+        let slot = previous_counts[0] + global_id.x;
+        let bin = instance_raster[raster_clusters[slot].instance_id].bin;
+        if bin != 0u && bin <= constants.bins {
+            let index = bin_software_ranges[bin].x + atomicAdd(&bin_cursors[BIN_SLOTS + bin], 1u);
+            hook_software_clusters[index] = slot;
+        }
+    }
 }

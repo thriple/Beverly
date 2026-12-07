@@ -8,6 +8,7 @@ import package::{
         meshlet_previous_raster_counts,
         meshlet_software_raster_cluster_count,
         meshlet_visibility_buffer,
+        meshlet_raster_instance_raster,
         view,
         get_meshlet_vertex_count,
         get_meshlet_triangle_count,
@@ -45,6 +46,8 @@ fn rasterize_cluster(
 
     let cluster_id = workgroup_id_1d + meshlet_previous_raster_counts[0];
     let instanced_offset = meshlet_raster_clusters[cluster_id];
+    // Tessera: clusters of instances with raster hooks are drawn by their bin's own rasterizer (`raster_hooks.wesl`)
+    if meshlet_raster_instance_raster[instanced_offset.instance_id].bin != 0u { return; }
     var meshlet = meshlets[instanced_offset.offset];
 
     let instance_uniform = meshlet_instance_uniforms[instanced_offset.instance_id];

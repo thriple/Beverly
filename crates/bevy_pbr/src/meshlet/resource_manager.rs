@@ -83,6 +83,11 @@ pub struct ResourceManager {
     /// Tessera: bound in its place for the scatter pass, which reads it as its indirect dispatch
     raster_bin_scatter_dispatch_stand_in: Buffer,
     pub(crate) hook_raster_clusters: Buffer,
+    /// Tessera: the same for the software rasterizer (job 8 part 5): each bin's dispatch and its (start, count) in
+    /// the software clusters' slots sorted by bin
+    pub raster_bin_software_dispatch: Buffer,
+    pub(crate) raster_bin_software_ranges: Buffer,
+    pub(crate) hook_software_clusters: Buffer,
     pub raster_bins_bind_group_layout: BindGroupLayoutDescriptor,
     /// Tessera: drawing with the 32-bit fallback ([`super::MeshletPlugin::fallback`]): the material passes read the
     /// main view's ids from an R32Uint target
@@ -403,6 +408,9 @@ impl ResourceManager {
                         storage_buffer_read_only_sized(false, None),
                         // Tessera: the hardware clusters' slots sorted by raster bin
                         storage_buffer_read_only_sized(false, None),
+                        // Tessera: the software ones, and each bin's range of them
+                        storage_buffer_read_only_sized(false, None),
+                        storage_buffer_read_only_sized(false, None),
                     ),
                 ),
             ),
@@ -425,6 +433,9 @@ impl ResourceManager {
                         storage_buffer_read_only_sized(false, None),
                         storage_buffer_read_only_sized(false, None),
                         // Tessera: the hardware clusters' slots sorted by raster bin
+                        storage_buffer_read_only_sized(false, None),
+                        // Tessera: the software ones, and each bin's range of them
+                        storage_buffer_read_only_sized(false, None),
                         storage_buffer_read_only_sized(false, None),
                     ),
                 ),
@@ -500,8 +511,24 @@ impl ResourceManager {
                 )
             },
             fallback,
-            raster_bin_counts: buffer("meshlet_raster_bin_counts", 4 * bins, BufferUsages::STORAGE),
-            raster_bin_cursors: buffer("meshlet_raster_bin_cursors", 4 * bins, BufferUsages::STORAGE),
+            // hardware counts, then software ones (`BIN_SLOTS` on in `raster_bins.wesl`)
+            raster_bin_counts: buffer("meshlet_raster_bin_counts", 8 * bins, BufferUsages::STORAGE),
+            raster_bin_cursors: buffer("meshlet_raster_bin_cursors", 8 * bins, BufferUsages::STORAGE),
+            raster_bin_software_dispatch: buffer(
+                "meshlet_raster_bin_software_dispatch",
+                12 * bins,
+                BufferUsages::STORAGE | BufferUsages::INDIRECT,
+            ),
+            raster_bin_software_ranges: buffer(
+                "meshlet_raster_bin_software_ranges",
+                8 * bins,
+                BufferUsages::STORAGE,
+            ),
+            hook_software_clusters: buffer(
+                "meshlet_hook_software_clusters",
+                4 * cluster_buffer_slots as u64,
+                BufferUsages::STORAGE,
+            ),
             raster_bin_draw_args: buffer(
                 "meshlet_raster_bin_draw_args",
                 16 * bins,
@@ -533,6 +560,13 @@ impl ResourceManager {
                         storage_buffer_read_only_sized(false, None),
                         storage_buffer_sized(false, None),
                         storage_buffer_sized(false, None),
+                        storage_buffer_sized(false, None),
+                        storage_buffer_sized(false, None),
+                        storage_buffer_sized(false, None),
+                        // the software side: Bevy's software dispatch and cluster count (2D dispatch), each bin's
+                        // dispatch and range, the sorted slots
+                        storage_buffer_read_only_sized(false, None),
+                        storage_buffer_read_only_sized(false, None),
                         storage_buffer_sized(false, None),
                         storage_buffer_sized(false, None),
                         storage_buffer_sized(false, None),
@@ -1418,6 +1452,8 @@ pub fn prepare_meshlet_view_bind_groups(
                 meshlet_mesh_manager.vertex_uvs.binding(),
                 instance_manager.instance_raster.binding().unwrap(),
                 resource_manager.hook_raster_clusters.as_entire_binding(),
+                resource_manager.hook_software_clusters.as_entire_binding(),
+                resource_manager.raster_bin_software_ranges.as_entire_binding(),
             )),
         );
 
@@ -1557,6 +1593,15 @@ pub fn prepare_meshlet_view_bind_groups(
                     resource_manager.raster_bin_draw_args.as_entire_binding(),
                     scatter_dispatch.as_entire_binding(),
                     resource_manager.hook_raster_clusters.as_entire_binding(),
+                    view_resources
+                        .visibility_buffer_software_raster_indirect_args
+                        .as_entire_binding(),
+                    resource_manager
+                        .software_raster_cluster_count
+                        .as_entire_binding(),
+                    resource_manager.raster_bin_software_dispatch.as_entire_binding(),
+                    resource_manager.raster_bin_software_ranges.as_entire_binding(),
+                    resource_manager.hook_software_clusters.as_entire_binding(),
                 )),
             )
         });

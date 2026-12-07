@@ -76,6 +76,42 @@ fn meshlet_raster_fragment(in: bevy_pbr::meshlet::raster_hooks::HookOutput) -> b
     return bevy_pbr::meshlet::raster_hooks::hook_fallback_output(in);
 }
 
+// The bin's software rasterizer (`MESHLET_RASTER_SOFTWARE`): one workgroup per small cluster, the vertex offset per
+// vertex, the alpha mask per pixel.
+@if(MESHLET_RASTER_HOOKS && MESHLET_RASTER_SOFTWARE)
+@compute
+@workgroup_size(128, 1, 1)
+fn meshlet_raster_software(
+    @builtin(workgroup_id) workgroup_id: vec3<u32>,
+    @builtin(num_workgroups) num_workgroups: vec3<u32>,
+    @builtin(local_invocation_index) local_index: u32,
+) {
+    let cluster = bevy_pbr::meshlet::raster_hooks::hook_sw_cluster(workgroup_id.x + workgroup_id.y * num_workgroups.x);
+    if !cluster.found { return; }
+    for (var i = 0u; i <= 128u; i += 128u) {
+        var v = bevy_pbr::meshlet::raster_hooks::hook_sw_vertex(cluster, local_index + i);
+        if v.drawn {
+@if(MESHLET_VERTEX_OFFSET) {
+            v.world += vertex_offset(v.world, v.normal, v.uv);
+}
+            bevy_pbr::meshlet::raster_hooks::hook_sw_store_vertex(local_index + i, v);
+        }
+    }
+    workgroupBarrier();
+    var t = bevy_pbr::meshlet::raster_hooks::hook_sw_triangle(cluster, local_index);
+    if !t.drawn { return; }
+    for (var y = t.min.y; y <= t.max.y; y += 1.0) {
+        for (var x = t.min.x; x <= t.max.x; x += 1.0) {
+            let p = bevy_pbr::meshlet::raster_hooks::hook_sw_pixel(&t, vec2(x, y));
+            if !p.inside { continue; }
+@if(MESHLET_ALPHA_MASK) {
+            if alpha_mask(p.world, p.uv) < 0.5 { continue; }
+}
+            bevy_pbr::meshlet::raster_hooks::hook_sw_write(vec2(x, y), p.depth, t.packed_ids);
+        }
+    }
+}
+
 // The material pass (`MESHLET_RASTER_HOOKS_MATERIAL`, set for a material whose hooks move vertices): the surface as
 // moved. A material's own meshlet fragment code can call `meshlet_vertex_output` too.
 @if(MESHLET_RASTER_HOOKS_MATERIAL)
@@ -238,12 +274,13 @@ pub enum HookView {
     ShadowUnclipped,
 }
 
-/// Each hook bin's number, hardware raster pipelines (by [`HookView`]: main, shadow, unclipped shadow) and its
-/// material's bind group, for the raster node; and the pipelines that sort the clusters by bin
-/// (`raster_bins.wesl`: `bin_offsets`, `bin_scatter`) with the number of bins they go up to.
+/// Each hook bin's number, hardware raster pipelines (by [`HookView`]: main, shadow, unclipped shadow), software
+/// raster pipelines (main, shadow; none in the 32-bit fallback) and its material's bind group, for the raster node;
+/// and the pipelines that sort the clusters by bin (`raster_bins.wesl`: `bin_offsets`, `bin_scatter`) with the number
+/// of bins they go up to.
 #[derive(Resource, Default)]
 pub struct MeshletRasterHookBins {
-    pub bins: Vec<(u32, [CachedRenderPipelineId; 3], BindGroup)>,
+    pub bins: Vec<(u32, [CachedRenderPipelineId; 3], Option<[CachedComputePipelineId; 2]>, BindGroup)>,
     pub sort: Option<[CachedComputePipelineId; 2]>,
     pub bin_count: u32,
 }
@@ -258,7 +295,12 @@ pub(crate) fn prepare_meshlet_raster_hook_pipelines(
     resource_manager: Res<ResourceManager>,
     fallback: Res<MeshletFallback>,
     pipeline_cache: Res<PipelineCache>,
-    mut cache: Local<HashMap<(AssetId<Shader>, bool, bool, u32, TypeId), [CachedRenderPipelineId; 3]>>,
+    mut cache: Local<
+        HashMap<
+            (AssetId<Shader>, bool, bool, u32, TypeId),
+            ([CachedRenderPipelineId; 3], Option<[CachedComputePipelineId; 2]>),
+        >,
+    >,
     asset_server: Res<AssetServer>,
     mut bins: ResMut<MeshletRasterHookBins>,
 ) {
@@ -303,8 +345,8 @@ pub(crate) fn prepare_meshlet_raster_hook_pipelines(
             bin,
             material.type_id(),
         );
-        let pipelines = *cache.entry(key).or_insert_with(|| {
-            [HookView::Main, HookView::Shadow, HookView::ShadowUnclipped].map(|view| {
+        let (pipelines, software) = *cache.entry(key).or_insert_with(|| {
+            let hardware = [HookView::Main, HookView::Shadow, HookView::ShadowUnclipped].map(|view| {
                 pipeline_cache.queue_render_pipeline(hook_raster_pipeline(
                     material_hooks,
                     bin,
@@ -313,9 +355,66 @@ pub(crate) fn prepare_meshlet_raster_hook_pipelines(
                     &resource_manager,
                     material_layout.clone(),
                 ))
-            })
+            });
+            // the 32-bit fallback has no software rasterizer
+            let software = (!fallback.0).then(|| {
+                [true, false].map(|main| {
+                    pipeline_cache.queue_compute_pipeline(hook_software_raster_pipeline(
+                        material_hooks,
+                        bin,
+                        main,
+                        &resource_manager,
+                        material_layout.clone(),
+                    ))
+                })
+            });
+            (hardware, software)
         });
-        bins.bins.push((bin, pipelines, bind_group));
+        bins.bins.push((bin, pipelines, software, bind_group));
+    }
+}
+
+/// A hook bin's software raster pipeline, for the main view or a shadow view.
+fn hook_software_raster_pipeline(
+    hooks: &MeshletRasterHooks,
+    bin: u32,
+    main: bool,
+    resource_manager: &ResourceManager,
+    material_layout: bevy_render::render_resource::BindGroupLayoutDescriptor,
+) -> ComputePipelineDescriptor {
+    let mut defs: Vec<ShaderDefVal> = vec![
+        "MESHLET_RASTER_HOOKS".into(),
+        "MESHLET_RASTER_SOFTWARE".into(),
+        "MESHLET_VISIBILITY_BUFFER_RASTER_PASS".into(),
+        "PREPASS_PIPELINE".into(),
+        ShaderDefVal::UInt("MESHLET_RASTER_BIN".into(), bin),
+        ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 1),
+    ];
+    if main {
+        defs.push("MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into());
+    }
+    if hooks.vertex_offset.is_some() {
+        defs.push("MESHLET_VERTEX_OFFSET".into());
+    }
+    if hooks.alpha_mask {
+        defs.push("MESHLET_ALPHA_MASK".into());
+    }
+    let raster_layout = if main {
+        resource_manager
+            .visibility_buffer_raster_bind_group_layout
+            .clone()
+    } else {
+        resource_manager
+            .visibility_buffer_raster_shadow_view_bind_group_layout
+            .clone()
+    };
+    ComputePipelineDescriptor {
+        label: Some("meshlet_visibility_buffer_software_raster_hooks_pipeline".into()),
+        layout: vec![raster_layout, material_layout],
+        shader: hooks.shader.clone(),
+        shader_defs: defs,
+        entry_point: Some("meshlet_raster_software".into()),
+        ..default()
     }
 }
 

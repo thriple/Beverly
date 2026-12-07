@@ -81,19 +81,19 @@ fn cull_clusters(@builtin(global_invocation_id) global_invocation_id: vec3<u32>)
     // Tessera: the 32-bit fallback has only the hardware rasterizer
     @if(MESHLET_HARDWARE_RASTER_ONLY)
     sw_raster = false;
-    // Tessera: clusters of instances with raster hooks go to the hardware rasterizer (job 8)
-    if meshlet_instance_raster[instance_id].bin != 0u { sw_raster = false; }
+    // Tessera: clusters of instances with raster hooks are counted by bin, for sorting them by bin
+    // (`raster_bins.wesl`); `BIN_SLOTS` (256) on are the software ones
+    let bin = meshlet_instance_raster[instance_id].bin;
 
     var buffer_slot: u32;
     if sw_raster {
         // Append this cluster to the list for software rasterization
         buffer_slot = atomicAdd(&meshlet_software_raster_indirect_args.x, 1u);
+        if bin != 0u { atomicAdd(&meshlet_raster_bin_counts[256u + bin], 1u); }
         buffer_slot += meshlet_previous_raster_counts[0];
     } else {
         // Append this cluster to the list for hardware rasterization
         buffer_slot = atomicAdd(&meshlet_hardware_raster_indirect_args.instance_count, 1u);
-        // Tessera: counted by raster bin, for sorting them by bin (`raster_bins.wesl`)
-        let bin = meshlet_instance_raster[instance_id].bin;
         if bin != 0u { atomicAdd(&meshlet_raster_bin_counts[bin], 1u); }
         buffer_slot += meshlet_previous_raster_counts[1];
         buffer_slot = constants.rightmost_slot - buffer_slot;
