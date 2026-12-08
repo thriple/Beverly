@@ -41,6 +41,8 @@ pub const MESHLET_RASTER_IMPORTS: &str = "// ---- Tessera: what the meshlet mate
 import bevy_pbr::meshlet::visibility_buffer_resolve;
 @if(MESHLET_RASTER_HOOKS_MATERIAL)
 import bevy_pbr::render::{forward_io, pbr_fragment, pbr_functions, pbr_types};
+@if(MESHLET_RASTER_HOOKS_MATERIAL && PREPASS_PIPELINE)
+import bevy_pbr::{prepass::io as meshlet_prepass_io, deferred::functions as meshlet_deferred_functions};
 ";
 
 /// The raster stage for virtual geometry, to append to a shader that defines the hooks (as main's `shaders` feature
@@ -130,7 +132,7 @@ fn meshlet_vertex_output(frag_coord: vec4<f32>) -> visibility_buffer_resolve::Ve
 }
 
 // The standard material's lit look on the moved surface (as Bevy's `pbr.wesl` draws a meshlet mesh).
-@if(MESHLET_RASTER_HOOKS_MATERIAL)
+@if(MESHLET_RASTER_HOOKS_MATERIAL && !PREPASS_PIPELINE)
 @fragment
 fn meshlet_material_fragment(@builtin(position) frag_coord: vec4<f32>) -> forward_io::FragmentOutput {
     let in = meshlet_vertex_output(frag_coord);
@@ -148,6 +150,31 @@ fn meshlet_material_fragment(@builtin(position) frag_coord: vec4<f32>) -> forwar
     }
     out.color = pbr_functions::main_pass_post_lighting_processing(pbr_input, out.color);
     return out;
+}
+
+// The prepasses on the moved surface: the deferred G-buffer for a deferred material (as Bevy's `pbr.wesl`), else the
+// normal and motion vector (as Bevy's `meshlet_mesh_material.wesl`).
+@if(MESHLET_RASTER_HOOKS_MATERIAL && PREPASS_PIPELINE && PREPASS_FRAGMENT)
+@fragment
+fn meshlet_prepass_fragment(@builtin(position) frag_coord: vec4<f32>) -> meshlet_prepass_io::FragmentOutput {
+    let in = meshlet_vertex_output(frag_coord);
+@if(DEFERRED_PREPASS) {
+    var pbr_input = pbr_fragment::pbr_input_from_standard_material(in, true);
+    pbr_input.material.base_color = pbr_functions::alpha_discard(
+        pbr_input.material.flags,
+        pbr_input.material.alpha_cutoff,
+        pbr_input.material.base_color,
+    );
+    return meshlet_deferred_functions::deferred_output(in, pbr_input);
+}
+@if(!DEFERRED_PREPASS) {
+    var out: meshlet_prepass_io::FragmentOutput;
+@if(NORMAL_PREPASS)
+    out.normal = vec4(in.world_normal * 0.5 + vec3(0.5), 1.0);
+@if(MOTION_VECTOR_PREPASS)
+    out.motion_vector = in.motion_vector;
+    return out;
+}
 }
 ";
 

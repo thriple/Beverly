@@ -315,7 +315,14 @@ pub struct MeshletViewMaterialsDeferredGBufferPrepass(
 pub fn prepare_material_meshlet_meshes_prepass(
     resource_manager: ResMut<ResourceManager>,
     mut instance_manager: ResMut<InstanceManager>,
-    mut cache: Local<HashMap<(MeshPipelineKey, TypeId), CachedRenderPipelineId>>,
+    // Tessera: and the hooks shader, for a material whose raster hooks move vertices
+    mut cache: Local<
+        HashMap<
+            (MeshPipelineKey, TypeId, Option<bevy_asset::AssetId<bevy_shader::Shader>>),
+            CachedRenderPipelineId,
+        >,
+    >,
+    raster_hooks: Res<super::MeshletRasterHooksByMaterial>,
     pipeline_cache: Res<PipelineCache>,
     prepass_pipeline: Res<PrepassPipeline>,
     material_bind_group_allocators: Res<MaterialBindGroupAllocators>,
@@ -374,7 +381,15 @@ pub fn prepare_material_meshlet_meshes_prepass(
                 continue;
             };
 
-            if material.properties.alpha_mode != AlphaMode::Opaque
+            // Tessera: as in the main pass, a material whose raster hooks cut it out is masked (the raster cut it),
+            // and one whose hooks move vertices draws the moved surface with its hooks shader
+            let hooks = raster_hooks.0.get(&material_id);
+            let masked_by_hooks = matches!(material.properties.alpha_mode, AlphaMode::Mask(_))
+                && hooks.is_some_and(|hooks| hooks.alpha_mask);
+            let moved_by = hooks
+                .filter(|hooks| hooks.vertex_offset.is_some())
+                .map(|hooks| hooks.shader.clone());
+            if (material.properties.alpha_mode != AlphaMode::Opaque && !masked_by_hooks)
                 || material.properties.reads_view_transmission_texture
             {
                 continue;
@@ -390,7 +405,8 @@ pub fn prepare_material_meshlet_meshes_prepass(
                 continue;
             }
 
-            let pipeline_id = if let Some(&id) = cache.get(&(view_key, type_id)) {
+            let cache_key = (view_key, type_id, moved_by.as_ref().map(Handle::id));
+            let pipeline_id = if let Some(&id) = cache.get(&cache_key) {
                 id
             } else {
                 let erased_key = ErasedMaterialPipelineKey {
@@ -419,6 +435,10 @@ pub fn prepare_material_meshlet_meshes_prepass(
                 if resource_manager.fallback {
                     shader_defs.push("MESHLET_FALLBACK".into());
                 }
+                if moved_by.is_some() {
+                    shader_defs.push("MESHLET_RASTER_HOOKS_MATERIAL".into());
+                    shader_defs.push("MESHLET_VERTEX_OFFSET".into());
+                }
 
                 let view_layout = if view_key.contains(MeshPipelineKey::MOTION_VECTOR_PREPASS) {
                     prepass_pipeline.view_layout_motion_vectors.clone()
@@ -442,6 +462,13 @@ pub fn prepare_material_meshlet_meshes_prepass(
                     material_fragment.entry_point.clone()
                 } else {
                     None
+                };
+                let (fragment_shader, entry_point) = match &moved_by {
+                    Some(hooks_shader) => (
+                        hooks_shader.clone(),
+                        Some("meshlet_prepass_fragment".into()),
+                    ),
+                    None => (fragment_shader, entry_point),
                 };
 
                 let pipeline_descriptor = RenderPipelineDescriptor {
@@ -483,7 +510,7 @@ pub fn prepare_material_meshlet_meshes_prepass(
                 };
 
                 let pipeline_id = pipeline_cache.queue_render_pipeline(pipeline_descriptor);
-                cache.insert((view_key, type_id), pipeline_id);
+                cache.insert(cache_key, pipeline_id);
                 pipeline_id
             };
 

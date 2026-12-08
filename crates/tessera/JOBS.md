@@ -92,7 +92,7 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
    - A hardware-only raster path that writes `cluster << 7 | triangle` into an R32Uint target with a normal depth test. It needs no 64-bit atomics, `SHADER_INT64` or `SUBGROUP`.
    - Chosen by `GpuCaps`, and it keeps the DAG LOD and the culling.
    - Test it on lavapipe even if the full path can't run there.
-8. 🔶 **Raster hooks (programmable raster).** In five parts:
+8. ✅ **Raster hooks (programmable raster).** (2026-12-03 to 2026-12-08) In five parts and a leftover:
    - Part 1, done 2026-12-03: the API, raster bins, culling grown by the reach, and hook clusters routed to the
      hardware rasterizer.
    - Part 2, done 2026-12-04: each bin's hardware raster pipelines (main view, shadow views, fallback) run the hooks.
@@ -101,11 +101,19 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
      surface's normals and motion.)
    - Part 4, done 2026-12-06: the hardware clusters are sorted by bin, so each bin's draw covers only its own.
    - Part 5, done 2026-12-07: each bin has its own software rasterizer for its small clusters.
-   - **Left:** the meshlet prepasses and deferred pass with moved vertices (see part 3). This is now the last
-     piece of job 8. It is small but needs its own test (a normal prepass or deferred camera with a moved part).
+   - Leftover, done 2026-12-08: the meshlet prepasses and deferred pass draw masked materials with hooks, and the
+     moved surface (with the hooks shader, as the main pass).
    - A material can supply a WESL vertex-offset function, with its maximum distance for culling, and an alpha-mask function.
    - Clusters are sorted into bins by raster shader; each bin gets its own software and hardware raster pipelines and its own material pass.
    - Keep the hook signatures generic, so main's `shaders` feature can fill them from any project shader. Write the contract under *Wiring main needs*.
+8b. ⬜ **Deferred lighting of meshlet meshes** (found 2026-12-08, not a part of Bevy's plan here, a bug).
+    - On a camera with `DeferredPrepass`, a lit meshlet mesh comes out almost black where an ordinary mesh of the
+      same material is lit, even a plain `StandardMaterial` without hooks. An unlit one draws right, so the
+      G-buffer is written.
+    - Likely cause (not checked): the deferred lighting pass reads a depth the meshlet passes don't write (the
+      prepass depth texture rather than the view depth that `resolve_depth` fills), or a G-buffer channel.
+    - Find out, fix it in the fork, and add a lit deferred comparison to `vg-render` (as `moved`/`tiling` do).
+      Then a `moved` comparison on a deferred camera can check the hooks' deferred pass too.
 9. ⬜ **Streaming** (several runs):
    - Clusters packed into pages by DAG group.
    - The GPU records which groups it wanted but didn't have; the CPU loads those pages and drops pages that weren't used recently.
@@ -221,6 +229,36 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
 Bevy's meshlet path: `vg-render` saves a lit, shadowed picture of the test mesh. Slowly, so it is a correctness check,
 not a speed one.
+
+### 2026-12-08 (Guam): job 8, raster hooks, the leftover ✅ (job 8 done)
+- **Merge:** nothing new on main.
+- **The leftover (this run):**
+  - **A real bug fixed:** `prepare_material_meshlet_meshes_prepass` skipped every material that isn't opaque. Main
+    gives a cut-out shader `AlphaMode::Mask`, so on a deferred camera a masked material with hooks drew nothing
+    at all. It now lets them through, as the main pass does since part 3.
+  - A material whose hooks move vertices gets its own prepass pipeline, built from the hooks shader, with the new
+    stage entry `meshlet_prepass_fragment`. It writes the deferred G-buffer (as Bevy's `pbr.wesl`) or the
+    normal and motion vector (as Bevy's `meshlet_mesh_material.wesl`) from the moved surface
+    (`meshlet_vertex_output`).
+  - `MESHLET_RASTER_IMPORTS` gained the prepass io and deferred function imports (under `PREPASS_PIPELINE`), and the
+    main-pass `meshlet_material_fragment` is now kept out of the prepasses.
+- **Checks of the new path:**
+  - **New `deferred` case:** `mask` on a deferred camera, with a deferred, masked material. 0 pixels on the left, 0
+    holes, in full and fallback.
+  - **Proof:** with the prepass skipping masked materials again (temporarily), `deferred` drew nothing ("holes:
+    None", exit 1). The change was put back (the file compared identical afterwards).
+  - **A deferred `moved` comparison was tried and dropped:** the meshlet half came out almost black. A plain
+    `StandardMaterial` without hooks does the same, so deferred lighting of lit meshlet meshes is broken on its
+    own. That is new job 8b. Until it is fixed, the moved prepass is checked only as far as its pipeline building
+    without a shader error on a deferred camera; the normal and motion-vector branch isn't drawn by any test.
+- **Checks:**
+  - `vg-render`: draw, grid, hooks, mask, reach, shadow, moved (0.03), bins, deferred, tiling (0.77), colors
+    (0.05), uv1 (0.44), unsupported, msaa, device, and all of draw to uv1 again with `fallback` (the same numbers),
+    all exit 0
+  - feature off: `cargo build` ✅, `cargo test` ✅ (128)
+  - `--features tessera`: `cargo build` ✅, `cargo test` ✅ (128)
+  - tessera crate tests ✅ (11); the fork's `raster_hooks` unit test ✅ (1)
+  - `tools/run-tests.sh` ✅ (all 31)
 
 ### 2026-12-07 (Guam): job 8, raster hooks, part 5 of 5 🔶 (one leftover)
 - **Merge:** nothing new on main.

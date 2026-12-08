@@ -23,7 +23,8 @@
 //! lit plane under a point light: as a meshlet mesh whose vertex offset tilts it up, and as an ordinary mesh tilted
 //! the same way on the CPU (its normals left as they were, as the hooks leave them): the meshlet material pass must
 //! shade the moved surface. `bins`: two half-size grids at x = ±0.6, each with a material of its own that cuts away its
-//! outer half, so each raster bin draws only its own clusters: only the two inner halves may show.
+//! outer half, so each raster bin draws only its own clusters: only the two inner halves may show. `deferred` is `mask`
+//! with a deferred camera and material: the meshlet deferred pass must draw masked materials with hooks.
 use beverly::gpu::GpuCaps;
 use bevy::pbr::experimental::meshlet::{
     MeshletMesh, MeshletMesh3d, MeshletPlugin, MeshletRasterHooks, MESHLET_DEFAULT_VERTEX_POSITION_QUANTIZATION_FACTOR,
@@ -60,7 +61,7 @@ fn hook_shader(case: &str) -> String {
     let (header, hooks) = match case {
         "bins-left" => ("// @raster alpha_mask\n", "fn alpha_mask(world: vec3<f32>, uv: vec2<f32>) -> f32 {\n    return select(1.0, 0.0, world.x < -0.6);\n}\n"),
         "bins-right" => ("// @raster alpha_mask\n", "fn alpha_mask(world: vec3<f32>, uv: vec2<f32>) -> f32 {\n    return select(1.0, 0.0, world.x > 0.6);\n}\n"),
-        "mask" | "shadow" => ("// @raster alpha_mask\n", "fn alpha_mask(world: vec3<f32>, uv: vec2<f32>) -> f32 {\n    return select(1.0, 0.0, world.x < 0.0);\n}\n"),
+        "mask" | "shadow" | "deferred" => ("// @raster alpha_mask\n", "fn alpha_mask(world: vec3<f32>, uv: vec2<f32>) -> f32 {\n    return select(1.0, 0.0, world.x < 0.0);\n}\n"),
         "reach" => (
             "// @setting lift \"Lift\" 0..5 = 2.6\n// @raster vertex_offset 2.6\n",
             "fn vertex_offset(world: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {\n    return vec3<f32>(0.0, setting_lift(), 0.0);\n}\n",
@@ -300,15 +301,16 @@ fn main() -> AppExit {
         }),
         MeshletPlugin { cluster_buffer_slots: 1 << 16, supported: caps.virtual_geometry() && case != "unsupported", fallback },
     ))
-    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: case == "draw", check_half: case == "mask", check_shadow: case == "shadow", check_bins: case == "bins", settle: if case == "moved" { 3 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![] });
+    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: case == "draw", check_half: case == "mask" || case == "deferred", check_shadow: case == "shadow", check_bins: case == "bins", settle: if case == "moved" { 3 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![] });
     app.add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, HookTest>>::default());
     if case == "tiling" || case == "colors" || case == "uv1" || case == "moved" {
-        app.insert_resource(Comparing { colors: case == "colors", uv1: case == "uv1", moved: case == "moved" }).add_systems(Startup, tiling_scene);
+        app.insert_resource(Comparing { colors: case == "colors", uv1: case == "uv1", moved: case == "moved" })
+            .add_systems(Startup, tiling_scene);
     } else {
         app.add_systems(Startup, move |mut commands: Commands, mut meshlets: ResMut<Assets<MeshletMesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut hooked: ResMut<Assets<ExtendedMaterial<StandardMaterial, HookTest>>>, mut shaders: ResMut<Assets<Shader>>, mut meshes: ResMut<Assets<Mesh>>| {
             // baked here, not before the app: the bake runs on Bevy's task pools
             let start = Instant::now();
-            let hooks = matches!(case.as_str(), "hooks" | "mask" | "reach" | "shadow" | "bins");
+            let hooks = matches!(case.as_str(), "hooks" | "mask" | "reach" | "shadow" | "bins" | "deferred");
             let grid = case == "grid" || hooks;
             let mesh = if grid { tessera::test_mesh::jittered_grid(160, 1) } else { tessera::test_mesh::test_mesh(8, 1) };
             let triangles = mesh.indices().map_or(0, |i| i.len() / 3);
@@ -317,8 +319,16 @@ fn main() -> AppExit {
             println!("test mesh: {triangles} triangles, made in {made:.2?}, baked in {:.2?}", start.elapsed() - made);
             let msaa = if case == "msaa" { Msaa::Sample4 } else { Msaa::Off };
             if grid {
-                commands.spawn((Camera3d::default(), Msaa::Off, Transform::from_xyz(0.0, 0.0, 3.2).looking_at(Vec3::ZERO, Vec3::Y)));
-                let flat = StandardMaterial { base_color: Color::WHITE, unlit: true, ..default() };
+                let mut camera = commands.spawn((Camera3d::default(), Msaa::Off, Transform::from_xyz(0.0, 0.0, 3.2).looking_at(Vec3::ZERO, Vec3::Y)));
+                if case == "deferred" {
+                    camera.insert((bevy::core_pipeline::prepass::DepthPrepass, bevy::core_pipeline::prepass::DeferredPrepass));
+                }
+                let flat = StandardMaterial {
+                    base_color: Color::WHITE,
+                    unlit: true,
+                    opaque_render_method: if case == "deferred" { bevy::material::OpaqueRendererMethod::Deferred } else { default() },
+                    ..default()
+                };
                 if case == "bins" {
                     let mesh = meshlets.add(meshlet);
                     for (side, x) in [("bins-left", -0.6), ("bins-right", 0.6)] {
