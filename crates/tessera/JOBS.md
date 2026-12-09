@@ -106,14 +106,13 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
    - A material can supply a WESL vertex-offset function, with its maximum distance for culling, and an alpha-mask function.
    - Clusters are sorted into bins by raster shader; each bin gets its own software and hardware raster pipelines and its own material pass.
    - Keep the hook signatures generic, so main's `shaders` feature can fill them from any project shader. Write the contract under *Wiring main needs*.
-8b. ⬜ **Deferred lighting of meshlet meshes** (found 2026-12-08, not a part of Bevy's plan here, a bug).
-    - On a camera with `DeferredPrepass`, a lit meshlet mesh comes out almost black where an ordinary mesh of the
-      same material is lit, even a plain `StandardMaterial` without hooks. An unlit one draws right, so the
-      G-buffer is written.
-    - Likely cause (not checked): the deferred lighting pass reads a depth the meshlet passes don't write (the
-      prepass depth texture rather than the view depth that `resolve_depth` fills), or a G-buffer channel.
-    - Find out, fix it in the fork, and add a lit deferred comparison to `vg-render` (as `moved`/`tiling` do).
-      Then a `moved` comparison on a deferred camera can check the hooks' deferred pass too.
+8b. ✅ **Deferred lighting of meshlet meshes** (found 2026-12-08, not a part of Bevy's plan here, a bug; fixed 2026-12-09).
+    - On a camera with `DeferredPrepass`, a lit meshlet mesh sometimes came out lit by ambient light only. Cause: Bevy
+      submits each render system's command buffer in schedule order, but an attachment clears on its first use at
+      run time, and the meshlet raster and prepasses had no order against Bevy's prepasses. Depending on the run,
+      the deferred prepass copied the view depth for lighting before the meshlet raster wrote it, or cleared the
+      meshlet G-buffer. Fixed by ordering them (`meshlet/mod.rs`); checked by `vg-render deferred-lit` and
+      `moved-deferred`.
 9. ⬜ **Streaming** (several runs):
    - Clusters packed into pages by DAG group.
    - The GPU records which groups it wanted but didn't have; the CPU loads those pages and drops pages that weren't used recently.
@@ -229,6 +228,31 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
 Bevy's meshlet path: `vg-render` saves a lit, shadowed picture of the test mesh. Slowly, so it is a correctness check,
 not a speed one.
+
+### 2026-12-09 (Guam): job 8b, deferred lighting of meshlet meshes ✅
+- **Merge:** nothing new on main.
+- **The bug was a race, not lighting maths.** Bevy 0.20 records each render system's commands separately and submits
+  them in schedule order, while a texture attachment clears on whichever pass asks for it first at run time. The
+  meshlet passes weren't ordered against Bevy's prepasses, so on a deferred camera, depending on the run:
+  - the deferred prepass copied the view depth (which deferred lighting reads positions from) before the meshlet
+    raster wrote it, so the plane got ambient light only (a flat grey), or
+  - Bevy's prepass cleared the G-buffer after the meshlet pass had drawn into it.
+  Upstream has the same orders, so this is likely Bevy's bug too. It was slow to find: what looked like a cause
+  (dropping an unused material) only changed the odds.
+- **Fix** (`meshlet/mod.rs`): the meshlet raster runs before `early_prepass`, and the meshlet prepass (and so the
+  G-buffer pass) after `late_deferred_prepass`.
+- **New `vg-render` cases:** `deferred-lit` (`tiling`'s lit plane under a point light on deferred cameras) and
+  `moved-deferred` (`moved` on deferred cameras, which also draws the hooks' deferred prepass for the first time).
+  Before the fix they failed about one run in two (differences of 35 to 53); after it, 6 runs of each matched
+  (0.00 and 0.03).
+- **Checks:**
+  - `vg-render`: draw, grid, hooks, mask, reach, shadow, moved (0.03), bins, deferred, tiling (0.77), colors
+    (0.05), uv1 (0.44), unsupported, msaa, device, deferred-lit (0.00), moved-deferred (0.03), and all of draw to
+    moved-deferred again with `fallback` (the same numbers), all exit 0
+  - feature off: `cargo build` ✅, `cargo test` ✅ (128)
+  - `--features tessera`: `cargo build` ✅, `cargo test` ✅ (128)
+  - tessera crate tests ✅ (11); the fork's `raster_hooks` unit test ✅ (1)
+  - `tools/run-tests.sh` ✅ (all 31)
 
 ### 2026-12-08 (Guam): job 8, raster hooks, the leftover ✅ (job 8 done)
 - **Merge:** nothing new on main.

@@ -25,6 +25,9 @@
 //! shade the moved surface. `bins`: two half-size grids at x = ±0.6, each with a material of its own that cuts away its
 //! outer half, so each raster bin draws only its own clusters: only the two inner halves may show. `deferred` is `mask`
 //! with a deferred camera and material: the meshlet deferred pass must draw masked materials with hooks.
+//! `deferred-lit` compares, as `tiling` does, a lit plane under a point light on deferred cameras (no hooks): deferred
+//! lighting must light a meshlet mesh as it lights an ordinary one (it once didn't, when Bevy's own prepass happened to
+//! run after the meshlet one and cleared its G-buffer). `moved-deferred` is `moved` on deferred cameras.
 use beverly::gpu::GpuCaps;
 use bevy::pbr::experimental::meshlet::{
     MeshletMesh, MeshletMesh3d, MeshletPlugin, MeshletRasterHooks, MESHLET_DEFAULT_VERTEX_POSITION_QUANTIZATION_FACTOR,
@@ -119,6 +122,8 @@ struct Comparing {
     colors: bool,
     uv1: bool,
     moved: bool,
+    /// `deferred-lit`: deferred cameras and a lit deferred material
+    deferred: bool,
 }
 
 /// `tiling`: each camera's image size.
@@ -144,7 +149,12 @@ fn tiling_scene(
         let src = hook_shader("moved");
         let header = beverly::shader::parse(&src).expect("moved header");
         let shader = shaders.add(Shader::from_wesl(src, "vg-render/moved.wesl"));
-        let lit = StandardMaterial { base_color: Color::srgb(0.8, 0.8, 0.8), perceptual_roughness: 0.6, ..default() };
+        let lit = StandardMaterial {
+            base_color: Color::srgb(0.8, 0.8, 0.8),
+            perceptual_roughness: 0.6,
+            opaque_render_method: if comparing.deferred { bevy::material::OpaqueRendererMethod::Deferred } else { default() },
+            ..default()
+        };
         let values = beverly::shader::Values { v: beverly::shader::values(&header, &Default::default()) };
         let meshlet = hooked.add(ExtendedMaterial {
             base: lit.clone(),
@@ -165,7 +175,14 @@ fn tiling_scene(
         }
         (meshlet, materials.add(lit), meshes.add(sloped))
     });
-    let material = if comparing.colors {
+    let material = if comparing.deferred {
+        materials.add(StandardMaterial {
+            base_color: Color::srgb(0.8, 0.8, 0.8),
+            perceptual_roughness: 0.6,
+            opaque_render_method: bevy::material::OpaqueRendererMethod::Deferred,
+            ..default()
+        })
+    } else if comparing.colors {
         // colours from the UVs: red to green across, blue down
         let uvs = match plane.attribute(Mesh::ATTRIBUTE_UV_0) {
             Some(bevy::mesh::VertexAttributeValues::Float32x2(uvs)) => uvs.clone(),
@@ -205,17 +222,24 @@ fn tiling_scene(
         ));
         shot.targets.push(target.clone());
         shot.captured.push(None);
-        commands.spawn((
+        let mut camera = commands.spawn((
             Camera3d::default(),
             Camera { order: i as isize, ..default() },
             bevy::camera::RenderTarget::Image(target.into()),
             Msaa::Off,
             Transform::from_xyz(x, 0.5, 1.9).looking_at(Vec3::new(x, 0.0, -0.5), Vec3::Y),
         ));
+        if comparing.deferred {
+            camera.insert((bevy::core_pipeline::prepass::DepthPrepass, bevy::core_pipeline::prepass::DeferredPrepass));
+            commands.spawn((PointLight { intensity: 40_000.0, range: 6.0, ..default() }, Transform::from_xyz(x + 0.3, 0.7, 0.3)));
+        }
         let at = Transform::from_xyz(x, 0.0, 0.0);
         if let Some((meshlet_material, ordinary_material, sloped)) = &moved {
-            // a point light low over the plane, so the shading depends on where the moved surface is
-            commands.spawn((PointLight { intensity: 40_000.0, range: 6.0, ..default() }, Transform::from_xyz(x + 0.3, 0.7, 0.3)));
+            // a point light low over the plane, so the shading depends on where the moved surface is (deferred: one
+            // already is)
+            if !comparing.deferred {
+                commands.spawn((PointLight { intensity: 40_000.0, range: 6.0, ..default() }, Transform::from_xyz(x + 0.3, 0.7, 0.3)));
+            }
             if i == 0 {
                 commands.spawn((MeshletMesh3d(meshlets.add(meshlet.clone())), MeshMaterial3d(meshlet_material.clone()), at));
             } else {
@@ -301,11 +325,16 @@ fn main() -> AppExit {
         }),
         MeshletPlugin { cluster_buffer_slots: 1 << 16, supported: caps.virtual_geometry() && case != "unsupported", fallback },
     ))
-    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: case == "draw", check_half: case == "mask" || case == "deferred", check_shadow: case == "shadow", check_bins: case == "bins", settle: if case == "moved" { 3 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![] });
+    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: case == "draw", check_half: case == "mask" || case == "deferred", check_shadow: case == "shadow", check_bins: case == "bins", settle: if case.starts_with("moved") || case == "deferred-lit" { 3 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![] });
     app.add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, HookTest>>::default());
-    if case == "tiling" || case == "colors" || case == "uv1" || case == "moved" {
-        app.insert_resource(Comparing { colors: case == "colors", uv1: case == "uv1", moved: case == "moved" })
-            .add_systems(Startup, tiling_scene);
+    if matches!(case.as_str(), "tiling" | "colors" | "uv1" | "moved" | "deferred-lit" | "moved-deferred") {
+        app.insert_resource(Comparing {
+            colors: case == "colors",
+            uv1: case == "uv1",
+            moved: case.starts_with("moved"),
+            deferred: case.contains("deferred"),
+        })
+        .add_systems(Startup, tiling_scene);
     } else {
         app.add_systems(Startup, move |mut commands: Commands, mut meshlets: ResMut<Assets<MeshletMesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut hooked: ResMut<Assets<ExtendedMaterial<StandardMaterial, HookTest>>>, mut shaders: ResMut<Assets<Shader>>, mut meshes: ResMut<Assets<Mesh>>| {
             // baked here, not before the app: the bake runs on Bevy's task pools

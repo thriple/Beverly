@@ -250,10 +250,17 @@ impl Plugin for MeshletPlugin {
             .add_systems(
                 Core3d,
                 (
+                    // Tessera: the meshlet passes are ordered against Bevy's prepasses because a pass's command
+                    // buffer is submitted in schedule order while an attachment clears on first use at run time:
+                    // unordered, a deferred camera sometimes lost the meshlet depth (the deferred prepass copies the
+                    // view depth for lighting) or the meshlet G-buffer. The raster writes the view depth first, and
+                    // the meshlet prepasses draw over Bevy's.
                     meshlet_visibility_buffer_raster
-                        .before(per_view_shadow_pass::<EARLY_SHADOW_PASS>),
+                        .before(per_view_shadow_pass::<EARLY_SHADOW_PASS>)
+                        .before(bevy_core_pipeline::prepass::node::early_prepass),
                     meshlet_prepass
                         .after(per_view_shadow_pass::<EARLY_SHADOW_PASS>)
+                        .after(bevy_core_pipeline::deferred::node::late_deferred_prepass)
                         .in_set(Core3dSystems::Prepass),
                     meshlet_deferred_gbuffer_prepass
                         .after(meshlet_prepass)
