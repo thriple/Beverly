@@ -1,4 +1,4 @@
-use crate::meshlet::asset::{MeshletAabb, MeshletAabbErrorOffset, MeshletCullData};
+use crate::meshlet::asset::{MeshletAabb, MeshletAabbErrorOffset, MeshletCullData, MeshletPage};
 
 use super::asset::{BvhNode, Meshlet, MeshletBoundingSphere, MeshletMesh};
 use alloc::borrow::Cow;
@@ -25,6 +25,9 @@ const TARGET_MESHLETS_PER_GROUP: usize = 8;
 // Reject groups that keep over 60% of their original triangles. We'd much rather render a few
 // extra triangles than create too many meshlets, increasing cull overhead.
 const SIMPLIFICATION_FAILURE_PERCENTAGE: f32 = 0.60;
+/// Tessera: the size a streaming page is filled up to, in bytes on the GPU. Pages hold whole DAG groups, so most come
+/// out a little under it; a group bigger than this gets a page of its own.
+pub const MESHLET_PAGE_BYTES: u64 = 128 * 1024;
 
 /// Default vertex position quantization factor for use with [`MeshletMesh::from_mesh`].
 ///
@@ -95,6 +98,8 @@ impl MeshletMesh {
             compute_meshlets(&indices, &vertices, &position_only_vertex_remap, None);
 
         let mut vertex_locks = vec![false; vertices.vertex_count];
+        // Tessera: per meshlet, the group it was simplified from (`u32::MAX` for the full-detail ones)
+        let mut made_from = vec![u32::MAX; meshlets.len()];
 
         // Build further LODs
         let mut bvh = BvhBuilder::default();
@@ -189,6 +194,7 @@ impl MeshletMesh {
                         merge_meshlets(&mut meshlets, new_meshlets);
                         cull_data.extend(new_cull_data);
                         let end = meshlets.len();
+                        made_from.resize(end, all_groups.len() as u32);
                         let new_meshlet_ids = start as u32..end as u32;
 
                         passed_tris += triangles_in_meshlets(&meshlets, new_meshlet_ids.clone());
@@ -222,33 +228,67 @@ impl MeshletMesh {
         // Tessera: before the BVH reorders the meshlets
         let proxy = coarsest_level_mesh(&meshlets, &has_parent, &vertex_buffer, vertex_stride);
 
-        let (bvh, aabb, depth) = bvh.build(&mut meshlets, all_groups, &mut cull_data);
+        // Tessera: a second UV set and vertex colours, when the mesh has them (packed after position, normal and UV,
+        // in that order)
+        let has_uvs_b = mesh.contains_attribute(Mesh::ATTRIBUTE_UV_1);
+        let has_colors = mesh.contains_attribute(Mesh::ATTRIBUTE_COLOR);
+        // Tessera: the BVH build also packs the groups into streaming pages and lays the meshlets out page by page
+        let meshlet_bytes = meshlet_sizes(
+            &meshlets,
+            &vertex_buffer,
+            vertex_stride,
+            has_uvs_b,
+            has_colors,
+            vertex_position_quantization_factor,
+        );
+        let (bvh, aabb, depth, temp_pages, root_pages) =
+            bvh.build(&mut meshlets, all_groups, &mut cull_data, &meshlet_bytes, &made_from);
 
         // Copy vertex attributes per meshlet and compress
         let mut vertex_positions = BitVec::<u32, Lsb0>::new();
         let mut vertex_normals = Vec::new();
         let mut vertex_uvs = Vec::new();
-        // Tessera: a second UV set and vertex colours, when the mesh has them (packed after position, normal and UV,
-        // in that order)
-        let has_uvs_b = mesh.contains_attribute(Mesh::ATTRIBUTE_UV_1);
-        let has_colors = mesh.contains_attribute(Mesh::ATTRIBUTE_COLOR);
         let mut vertex_uvs_b = Vec::new();
         let mut vertex_colors = Vec::new();
         let mut bevy_meshlets = Vec::with_capacity(meshlets.len());
-        for (i, meshlet) in meshlets.meshlets.iter().enumerate() {
-            build_and_compress_per_meshlet_vertex_data(
-                meshlet,
-                meshlets.get(i).vertices,
-                &vertex_buffer,
-                vertex_stride,
-                &mut vertex_positions,
-                &mut vertex_normals,
-                &mut vertex_uvs,
-                has_uvs_b.then_some(&mut vertex_uvs_b),
-                has_colors.then_some(&mut vertex_colors),
-                &mut bevy_meshlets,
-                vertex_position_quantization_factor,
-            );
+        let mut pages = Vec::with_capacity(temp_pages.len());
+        let mut page_dependencies = Vec::new();
+        for page in temp_pages {
+            // Tessera: each page starts on a word of the position bitstream
+            let first_position_word = vertex_positions.len().div_ceil(32);
+            vertex_positions.resize(first_position_word * 32, false);
+            let first_vertex_attribute = vertex_normals.len() as u32;
+            for i in page.meshlets.clone() {
+                let i = i as usize;
+                build_and_compress_per_meshlet_vertex_data(
+                    &meshlets.meshlets[i],
+                    meshlets.get(i).vertices,
+                    &vertex_buffer,
+                    vertex_stride,
+                    &mut vertex_positions,
+                    &mut vertex_normals,
+                    &mut vertex_uvs,
+                    has_uvs_b.then_some(&mut vertex_uvs_b),
+                    has_colors.then_some(&mut vertex_colors),
+                    &mut bevy_meshlets,
+                    vertex_position_quantization_factor,
+                );
+            }
+            let end_position_word = vertex_positions.len().div_ceil(32);
+            vertex_positions.resize(end_position_word * 32, false);
+            pages.push(MeshletPage {
+                first_meshlet: page.meshlets.start,
+                meshlet_count: page.meshlets.len() as u32,
+                first_position_word: first_position_word as u32,
+                position_words: (end_position_word - first_position_word) as u32,
+                first_vertex_attribute,
+                vertex_attribute_count: vertex_normals.len() as u32 - first_vertex_attribute,
+                first_index_byte: page.index_bytes.start,
+                index_bytes: page.index_bytes.len() as u32,
+                first_dependency: page_dependencies.len() as u32,
+                dependency_count: page.dependencies.len() as u32,
+            });
+            page_dependencies.extend(page.dependencies);
         }
         vertex_positions.set_uninitialized(false);
 
@@ -270,8 +310,51 @@ impl MeshletMesh {
                 .collect(),
             aabb,
             bvh_depth: depth,
+            pages: pages.into(),
+            page_dependencies: page_dependencies.into(),
+            root_pages,
         }, proxy))
     }
+}
+
+/// Tessera: each meshlet's size on the GPU in bytes, as [`MeshletMesh::page_bytes`] counts it, for packing pages.
+fn meshlet_sizes(
+    meshlets: &Meshlets,
+    vertex_buffer: &[u8],
+    vertex_stride: usize,
+    has_uvs_b: bool,
+    has_colors: bool,
+    vertex_position_quantization_factor: u8,
+) -> Vec<u64> {
+    let per_vertex = 4 + 8 + if has_colors { 4 } else { 0 } + if has_uvs_b { 8 } else { 0 };
+    let mut positions = BitVec::<u32, Lsb0>::new();
+    let (mut normals, mut uvs, mut out) = (Vec::new(), Vec::new(), Vec::new());
+    (0..meshlets.len())
+        .map(|i| {
+            positions.clear();
+            normals.clear();
+            uvs.clear();
+            out.clear();
+            let meshlet = &meshlets.meshlets[i];
+            build_and_compress_per_meshlet_vertex_data(
+                meshlet,
+                meshlets.get(i).vertices,
+                vertex_buffer,
+                vertex_stride,
+                &mut positions,
+                &mut normals,
+                &mut uvs,
+                None,
+                None,
+                &mut out,
+                vertex_position_quantization_factor,
+            );
+            (size_of::<Meshlet>() + size_of::<MeshletCullData>()) as u64
+                + positions.len().div_ceil(8) as u64
+                + meshlet.vertex_count as u64 * per_vertex
+                + meshlet.triangle_count as u64 * 3
+        })
+        .collect()
 }
 
 /// Tessera: the meshlets without a parent as one ordinary mesh, its vertices taken from the packed vertex buffer
@@ -835,6 +918,16 @@ struct TempBvhNode {
 struct BvhBuilder {
     nodes: Vec<TempBvhNode>,
     lods: Vec<Range<u32>>,
+    /// Tessera: each LOD level's groups in the BVH's (spatial) order, finest level first
+    levels: Vec<Vec<u32>>,
+}
+
+/// Tessera: a streaming page while the BVH is built: its meshlets and index bytes (after the remap), and the pages
+/// it depends on.
+struct TempPage {
+    meshlets: Range<u32>,
+    index_bytes: Range<u32>,
+    dependencies: Vec<u32>,
 }
 
 impl BvhBuilder {
@@ -967,6 +1060,8 @@ impl BvhBuilder {
         for lod in core::mem::take(&mut self.lods) {
             let mut lod: Vec<_> = lod.collect();
             let root = self.build_temp_inner(&mut lod, true);
+            self.levels
+                .push(lod.iter().map(|&node| self.nodes[node as usize].group).collect());
             let node = &self.nodes[root as usize];
             if node.group != u32::MAX || node.children.len() == 8 {
                 lods.push(root);
@@ -1035,25 +1130,106 @@ impl BvhBuilder {
         meshlets: &mut Meshlets,
         mut groups: Vec<TempMeshletGroup>,
         cull_data: &mut Vec<TempMeshletCullData>,
-    ) -> (Vec<BvhNode>, MeshletAabb, u32) {
+        meshlet_bytes: &[u64],
+        made_from: &[u32],
+    ) -> (Vec<BvhNode>, MeshletAabb, u32, Vec<TempPage>, u32) {
+        // Tessera: the BVH's temporary tree first, for each level's spatial order
+        let temp_root = (self.nodes.len() != 1).then(|| self.build_temp());
+
+        // Tessera: pack the groups into pages, coarsest level first, each level in spatial order, so a page's
+        // simpler stand-ins (the groups made from it) are in it or in an earlier page
+        let order: Vec<u32> = if self.levels.is_empty() {
+            vec![0]
+        } else {
+            self.levels.iter().rev().flatten().copied().collect()
+        };
+        let mut page_of_group = vec![0u32; groups.len()];
+        let mut page_count = 0;
+        let mut filled = 0;
+        for &group in &order {
+            let bytes: u64 = groups[group as usize]
+                .meshlets
+                .iter()
+                .map(|&m| meshlet_bytes[m as usize])
+                .sum();
+            // (8 bytes kept for the padding of the positions and indices to whole words)
+            if page_count == 0 || (filled > 0 && filled + bytes + 8 > MESHLET_PAGE_BYTES) {
+                page_count += 1;
+                filled = 0;
+            }
+            filled += bytes;
+            page_of_group[group as usize] = page_count - 1;
+        }
+        let mut group_of_meshlet = vec![0u32; meshlets.meshlets.len()];
+        for (g, group) in groups.iter().enumerate() {
+            for &m in &group.meshlets {
+                group_of_meshlet[m as usize] = g as u32;
+            }
+        }
+        let mut dependencies = vec![alloc::collections::BTreeSet::new(); page_count as usize];
+        let mut is_root = vec![true; groups.len()];
+        for (m, &from) in made_from.iter().enumerate() {
+            if from == u32::MAX {
+                continue;
+            }
+            is_root[from as usize] = false;
+            let (page, stand_in) =
+                (page_of_group[from as usize], page_of_group[group_of_meshlet[m] as usize]);
+            assert!(stand_in <= page, "a page's stand-ins must come before it");
+            if stand_in != page {
+                dependencies[page as usize].insert(stand_in);
+            }
+        }
+        let root_pages = (0..groups.len())
+            .filter(|&g| is_root[g])
+            .map(|g| page_of_group[g] + 1)
+            .max()
+            .unwrap_or(1);
+
         // The BVH requires group meshlets to be contiguous, so remap them first.
+        // Tessera: in page order, with the indices laid out the same way (each page's from a 4-byte boundary)
         let mut remap = Vec::with_capacity(meshlets.meshlets.len());
         let mut remapped_cull_data = Vec::with_capacity(cull_data.len());
-        for group in groups.iter_mut() {
+        let mut triangles = Vec::with_capacity(meshlets.triangles.len());
+        let mut pages: Vec<TempPage> = Vec::with_capacity(page_count as usize);
+        for &g in &order {
+            let page = page_of_group[g as usize] as usize;
+            if pages.len() == page {
+                if let Some(last) = pages.last_mut() {
+                    triangles.resize(triangles.len().next_multiple_of(4), 0);
+                    last.meshlets.end = remap.len() as u32;
+                    last.index_bytes.end = triangles.len() as u32;
+                }
+                pages.push(TempPage {
+                    meshlets: remap.len() as u32..0,
+                    index_bytes: triangles.len() as u32..0,
+                    dependencies: core::mem::take(&mut dependencies[page]).into_iter().collect(),
+                });
+            }
+            let group = &mut groups[g as usize];
             let first = remap.len() as u32;
             let count = group.meshlets.len() as u32;
-            remap.extend(
-                group
-                    .meshlets
-                    .iter()
-                    .map(|&m| meshlets.meshlets[m as usize]),
-            );
+            for &m in &group.meshlets {
+                let mut meshlet = meshlets.meshlets[m as usize];
+                let at = meshlet.triangle_offset as usize;
+                meshlet.triangle_offset = triangles.len() as u32;
+                triangles.extend_from_slice(
+                    &meshlets.triangles[at..at + meshlet.triangle_count as usize * 3],
+                );
+                remap.push(meshlet);
+            }
             remapped_cull_data.extend(group.meshlets.iter().map(|&m| cull_data[m as usize]));
             group.meshlets.resize(2, 0);
             group.meshlets[0] = first;
             group.meshlets[1] = count;
         }
+        triangles.resize(triangles.len().next_multiple_of(4), 0);
+        if let Some(last) = pages.last_mut() {
+            last.meshlets.end = remap.len() as u32;
+            last.index_bytes.end = triangles.len() as u32;
+        }
         meshlets.meshlets = remap;
+        meshlets.triangles = triangles;
         *cull_data = remapped_cull_data;
 
         let mut out = vec![];
@@ -1070,7 +1246,7 @@ impl BvhBuilder {
             aabb = group.aabb;
             max_depth = 1;
         } else {
-            let root = self.build_temp();
+            let root = temp_root.unwrap();
             let root = self.build_inner(&groups, &mut out, &mut max_depth, root, 1);
             assert_eq!(root, 0, "root must be 0");
 
@@ -1101,6 +1277,8 @@ impl BvhBuilder {
                 half_extent: aabb.half_size().into(),
             },
             max_depth,
+            pages,
+            root_pages,
         )
     }
 }

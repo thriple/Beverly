@@ -20,7 +20,7 @@ pub const KIND: &str = "meshlet";
 
 /// The version of these bytes and of what this module does to a mesh before Bevy's builder; bumped when either
 /// changes, so old bakes are made again.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 
 const MAGIC: &[u8; 4] = b"TSRA";
 
@@ -284,6 +284,24 @@ mod tests {
         };
         assert!((radius(&proxy) / radius(&mesh) - 1.0).abs() < 0.1);
         assert_eq!(proxy.attributes().count(), 3);
+    }
+
+    #[test]
+    fn pages_cover_the_mesh_coarsest_first() {
+        use bevy_pbr::experimental::meshlet::MESHLET_PAGE_BYTES;
+        let meshlet = load(&bake(&test_mesh(6, 4), &BakeSettings::default()).unwrap()).unwrap();
+        meshlet.check_pages().unwrap();
+        let pages = meshlet.pages();
+        let roots = meshlet.root_pages() as usize;
+        assert!(pages.len() > roots, "{} pages, {roots} of them root", pages.len());
+        // the root pages need nothing; every page past them needs at least one stand-in page
+        assert!(pages[..roots].iter().all(|page| meshlet.page_dependencies(page).is_empty()));
+        assert!(pages[roots..].iter().all(|page| !meshlet.page_dependencies(page).is_empty()));
+        // filled up to the budget with whole groups: none over it, and most not far under
+        let bytes: Vec<u64> = pages.iter().map(|page| meshlet.page_bytes(page)).collect();
+        assert!(bytes.iter().all(|&b| b <= MESHLET_PAGE_BYTES), "{bytes:?}");
+        let full = bytes[..bytes.len() - 1].iter().filter(|&&b| b * 4 >= MESHLET_PAGE_BYTES * 3).count();
+        assert!(full * 4 >= (bytes.len() - 1) * 3, "{bytes:?}");
     }
 
     #[test]

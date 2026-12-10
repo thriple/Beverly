@@ -27,12 +27,13 @@ pub use self::raster_hooks::{
     MESHLET_RASTER_IMPORTS, MESHLET_RASTER_STAGE,
 };
 pub use self::asset::{
-    MeshletMesh, MeshletMeshLoader, MeshletMeshSaveOrLoadError, MeshletMeshSaver,
+    MeshletMesh, MeshletMeshLoader, MeshletMeshSaveOrLoadError, MeshletMeshSaver, MeshletPage,
     MESHLET_MESH_ASSET_VERSION,
 };
 #[cfg(feature = "meshlet_processor")]
 pub use self::from_mesh::{
     MeshToMeshletMeshConversionError, MESHLET_DEFAULT_VERTEX_POSITION_QUANTIZATION_FACTOR,
+    MESHLET_PAGE_BYTES,
 };
 use self::{
     instance_manager::extract_meshlet_mesh_entities,

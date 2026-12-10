@@ -16,7 +16,7 @@ use thiserror::Error;
 const MESHLET_MESH_ASSET_MAGIC: u64 = 1717551717668;
 
 /// The current version of the [`MeshletMesh`] asset format.
-pub const MESHLET_MESH_ASSET_VERSION: u64 = 5; // Tessera: 4 adds vertex colours, 5 a second UV set
+pub const MESHLET_MESH_ASSET_VERSION: u64 = 6; // Tessera: 4 adds vertex colours, 5 a second UV set, 6 pages
 
 /// A mesh that has been pre-processed into multiple small clusters of triangles called meshlets.
 ///
@@ -63,6 +63,112 @@ pub struct MeshletMesh {
     pub(crate) aabb: MeshletAabb,
     /// The depth of the culling BVH, used to determine the number of dispatches at runtime.
     pub(crate) bvh_depth: u32,
+    /// Tessera: the streaming pages, coarsest first. Each holds whole DAG groups, and the meshlets (with their cull
+    /// data), vertices and indices of a page are contiguous ranges of the arrays above.
+    pub(crate) pages: Arc<[MeshletPage]>,
+    /// Tessera: the pages each page depends on (see [`MeshletPage::dependencies`]).
+    pub(crate) page_dependencies: Arc<[u32]>,
+    /// Tessera: the first this many pages hold the coarsest level (groups nothing simpler was made from) and must
+    /// always be resident: together they draw the whole mesh.
+    pub(crate) root_pages: u32,
+}
+
+/// Tessera: a streaming page of a [`MeshletMesh`]: whole DAG groups, whose data are these ranges of the mesh's
+/// arrays. A page starts on a 32-bit word in every array (the position bitstream and the indices are padded).
+#[derive(Copy, Clone, Default, Pod, Zeroable, Debug, PartialEq, Eq)]
+#[repr(C)]
+pub struct MeshletPage {
+    /// Its meshlets (and their cull data): `first_meshlet..first_meshlet + meshlet_count`.
+    pub first_meshlet: u32,
+    pub meshlet_count: u32,
+    /// Its words of the vertex position bitstream.
+    pub first_position_word: u32,
+    pub position_words: u32,
+    /// Its vertices' attributes (normals, UVs, colours, second UVs: all indexed alike).
+    pub first_vertex_attribute: u32,
+    pub vertex_attribute_count: u32,
+    /// Its bytes of the index buffer (a multiple of 4).
+    pub first_index_byte: u32,
+    pub index_bytes: u32,
+    /// `page_dependencies[first_dependency..first_dependency + dependency_count]`: the earlier pages holding the
+    /// simpler meshlets made from this page's groups, which must be resident before it is (they draw in its place
+    /// until it is).
+    pub first_dependency: u32,
+    pub dependency_count: u32,
+}
+
+impl MeshletMesh {
+    /// Tessera: the streaming pages, coarsest first.
+    pub fn pages(&self) -> &[MeshletPage] {
+        &self.pages
+    }
+
+    /// Tessera: the pages that must be resident before `page` is.
+    pub fn page_dependencies(&self, page: &MeshletPage) -> &[u32] {
+        &self.page_dependencies
+            [page.first_dependency as usize..(page.first_dependency + page.dependency_count) as usize]
+    }
+
+    /// Tessera: how many of the first pages are always resident (the coarsest level).
+    pub fn root_pages(&self) -> u32 {
+        self.root_pages
+    }
+
+    /// Tessera: checks the page table: the pages cover every array in order with no gaps (each starting on a 32-bit
+    /// word), depend only on earlier pages, and every BVH leaf's group of meshlets lies inside one page.
+    pub fn check_pages(&self) -> Result<(), String> {
+        let (mut meshlet, mut word, mut attribute, mut index) = (0, 0, 0, 0);
+        for (i, page) in self.pages.iter().enumerate() {
+            let starts = (page.first_meshlet, page.first_position_word, page.first_vertex_attribute, page.first_index_byte);
+            if starts != (meshlet, word, attribute, index) {
+                return Err(format!("page {i} starts at {starts:?}, not right after the page before it"));
+            }
+            if page.meshlet_count == 0 || page.index_bytes % 4 != 0 {
+                return Err(format!("page {i} is empty or its indices don't end on a word"));
+            }
+            if let Some(&later) = self.page_dependencies(page).iter().find(|&&d| d as usize >= i) {
+                return Err(format!("page {i} depends on page {later}, which isn't before it"));
+            }
+            meshlet += page.meshlet_count;
+            word += page.position_words;
+            attribute += page.vertex_attribute_count;
+            index += page.index_bytes;
+        }
+        let ends = (meshlet as usize, word as usize, attribute as usize, index as usize);
+        let lens = (self.meshlets.len(), self.vertex_positions.len(), self.vertex_normals.len(), self.indices.len());
+        if ends != lens {
+            return Err(format!("the pages cover {ends:?} of {lens:?} (meshlets, position words, vertices, index bytes)"));
+        }
+        if self.root_pages == 0 || self.root_pages as usize > self.pages.len() {
+            return Err(format!("{} root pages of {}", self.root_pages, self.pages.len()));
+        }
+        let page_of = |m: u32| self.pages.partition_point(|page| page.first_meshlet + page.meshlet_count <= m);
+        for node in self.bvh.iter() {
+            for i in 0..8 {
+                let count = node.child_counts[i] as u32;
+                if count == 0 || count == u8::MAX as u32 {
+                    continue;
+                }
+                let first = node.aabbs[i].child_offset;
+                if page_of(first) != page_of(first + count - 1) {
+                    return Err(format!("the group at meshlets {first}..{} spans two pages", first + count));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Tessera: a page's size on the GPU in bytes (its meshlets, cull data, vertex data and indices), with the
+    /// vertex colours and second UV set counted only when the mesh has them.
+    pub fn page_bytes(&self, page: &MeshletPage) -> u64 {
+        let per_vertex = 4 + 8
+            + if self.vertex_colors.is_empty() { 0 } else { 4 }
+            + if self.vertex_uvs_b.is_empty() { 0 } else { 8 };
+        page.meshlet_count as u64 * (size_of::<Meshlet>() + size_of::<MeshletCullData>()) as u64
+            + page.position_words as u64 * 4
+            + page.vertex_attribute_count as u64 * per_vertex
+            + page.index_bytes as u64
+    }
 }
 
 /// A single BVH8 node in the BVH used for culling and LOD selection of a [`MeshletMesh`].
@@ -221,6 +327,7 @@ impl MeshletMesh {
         writer.write_all(&MESHLET_MESH_ASSET_VERSION.to_le_bytes())?;
         writer.write_all(bytemuck::bytes_of(&self.aabb))?;
         writer.write_all(bytemuck::bytes_of(&self.bvh_depth))?;
+        writer.write_all(bytemuck::bytes_of(&self.root_pages))?;
 
         let mut writer = FrameEncoder::new(writer);
         write_slice(&self.vertex_positions, &mut writer)?;
@@ -232,6 +339,8 @@ impl MeshletMesh {
         write_slice(&self.bvh, &mut writer)?;
         write_slice(&self.meshlets, &mut writer)?;
         write_slice(&self.meshlet_cull_data, &mut writer)?;
+        write_slice(&self.pages, &mut writer)?;
+        write_slice(&self.page_dependencies, &mut writer)?;
         writer.finish()?;
         Ok(())
     }
@@ -252,6 +361,8 @@ impl MeshletMesh {
         let mut bytes = [0u8; size_of::<u32>()];
         reader.read_exact(&mut bytes)?;
         let bvh_depth = u32::from_le_bytes(bytes);
+        reader.read_exact(&mut bytes)?;
+        let root_pages = u32::from_le_bytes(bytes);
 
         let reader = &mut FrameDecoder::new(reader);
         Ok(MeshletMesh {
@@ -264,8 +375,11 @@ impl MeshletMesh {
             bvh: read_slice(reader)?,
             meshlets: read_slice(reader)?,
             meshlet_cull_data: read_slice(reader)?,
+            pages: read_slice(reader)?,
+            page_dependencies: read_slice(reader)?,
             aabb,
             bvh_depth,
+            root_pages,
         })
     }
 }

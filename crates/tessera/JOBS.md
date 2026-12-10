@@ -113,10 +113,23 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
       the deferred prepass copied the view depth for lighting before the meshlet raster wrote it, or cleared the
       meshlet G-buffer. Fixed by ordering them (`meshlet/mod.rs`); checked by `vg-render deferred-lit` and
       `moved-deferred`.
-9. ⬜ **Streaming** (several runs):
+9. 🔶 **Streaming** (several runs):
    - Clusters packed into pages by DAG group.
    - The GPU records which groups it wanted but didn't have; the CPU loads those pages and drops pages that weren't used recently.
    - Report memory use against `cluster_buffer_slots`.
+   - **Part 1 ✅ (2026-12-10): the page layout at bake time.** `MeshletMesh` has `pages` (coarsest first, whole DAG
+     groups, up to `MESHLET_PAGE_BYTES` = 128 KiB on the GPU), `page_dependencies` and `root_pages`; each page is a
+     contiguous, word-aligned range of every array; `check_pages()` checks it. Nothing streams yet: the whole mesh
+     is still uploaded.
+   - **Left, in order:**
+     2. Per meshlet, the page holding the finer group it was made from (so a stand-in knows whether it must draw in
+        that group's place), and per BVH leaf the page of its group (the leaves have 8 bytes of padding).
+     3. GPU residency: a fixed-size page pool on the GPU, filled page by page from the mesh's bytes kept on the CPU;
+        culling skips leaves whose page isn't resident and draws their stand-ins instead; root pages always loaded.
+     4. Feedback and the loader: culling records the pages it wanted and didn't have, the CPU reads them back a frame
+        later, loads them (dependencies first) and drops pages unused for longest when the pool is full.
+     5. Memory report against `cluster_buffer_slots`, a `vg-render` case that streams with a small pool (it must
+        match the unstreamed picture once settled, and draw something coarser before), and `vg-bench` numbers.
 10. ⬜ **Mesh shaders.**
     - Find out what wgpu 30 offers (`EXPERIMENTAL_MESH_SHADER` or the current name) on Vulkan and DX12, and write it up.
     - If usable, add a mesh-shader hardware raster path chosen by `GpuCaps`; otherwise ⏸ with the findings.
@@ -228,6 +241,38 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
 Bevy's meshlet path: `vg-render` saves a lit, shadowed picture of the test mesh. Slowly, so it is a correctness check,
 not a speed one.
+
+### 2026-12-10 (Guam): job 9 part 1, streaming pages at bake time 🔶
+- **Merge:** nothing new on main.
+- **What changed** (`crates/bevy_pbr/src/meshlet/from_mesh.rs`, `asset.rs`):
+  - While building the LODs the builder records, per meshlet, the group it was simplified from.
+  - The BVH build now also packs groups into pages: coarsest level first, each level in the BVH's own spatial
+    order, whole groups only, up to 128 KiB each (measured exactly from each meshlet's compressed size). So a
+    page's stand-ins (the simpler meshlets made from its groups) are always in it or an earlier page, and the first
+    pages hold the coarsest level.
+  - Meshlets, their cull data, vertex data and indices are laid out page by page (the position bitstream and the
+    indices padded to whole words at page edges, so a page can be copied into a GPU pool as is).
+  - `MeshletMesh` gains `pages`, `page_dependencies`, `root_pages`, `page_bytes()` and `check_pages()` (pages cover
+    every array in order, start on words, depend only on earlier pages, and no BVH leaf's group spans two pages).
+    Bevy's format version is 6 and the bake's `FORMAT_VERSION` 5, so old bakes are made again.
+- **API decisions (engine only):** the page size is a constant, `MESHLET_PAGE_BYTES` (128 KiB, Nanite's size),
+  not a setting. Root pages are counted from the front rather than flagged, since they always come first.
+- **Numbers** (`vg-bake`, the 1.31 M-triangle test mesh): 281 pages, 95% full on average; 1 root page (0.1 MiB of
+  33.4 MiB on the GPU) draws the whole mesh at its coarsest (78 triangles); at most 8 dependencies per page. Baking
+  took 28.8 s (23 s at job 4): the exact sizes are measured by compressing every meshlet an extra time. Cheap
+  next to the simplification, but it shows.
+- **Tests:** tessera's new `pages_cover_the_mesh_coarsest_first` (`check_pages`, root pages need nothing, every
+  other page needs a stand-in page, no page over the budget, three in four at least 75% full); `vg-bake` runs
+  `check_pages` too. Rendering doesn't use pages yet, so every `vg-render` case must look as before.
+- **Checks:**
+  - `vg-render`: draw, grid, hooks, mask, reach, shadow, moved (0.03), bins, deferred, tiling (0.77), colors
+    (0.05), uv1 (0.44), unsupported, msaa, device, deferred-lit (0.00), moved-deferred (0.03), and all of draw to
+    moved-deferred again with `fallback` (the same numbers as before the new layout), all exit 0
+  - feature off: `cargo build` ✅, `cargo test` ✅ (128)
+  - `--features tessera`: `cargo build` ✅, `cargo test` ✅ (128)
+  - tessera crate tests ✅ (12, run from `editor/` with `--manifest-path`: the crate's own folder has no
+    toolchain file and picks an older Rust); the fork's `raster_hooks` unit test ✅ (1)
+  - `tools/run-tests.sh` ✅ (all 31)
 
 ### 2026-12-09 (Guam): job 8b, deferred lighting of meshlet meshes ✅
 - **Merge:** nothing new on main.
