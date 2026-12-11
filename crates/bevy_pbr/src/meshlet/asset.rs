@@ -16,7 +16,7 @@ use thiserror::Error;
 const MESHLET_MESH_ASSET_MAGIC: u64 = 1717551717668;
 
 /// The current version of the [`MeshletMesh`] asset format.
-pub const MESHLET_MESH_ASSET_VERSION: u64 = 6; // Tessera: 4 adds vertex colours, 5 a second UV set, 6 pages
+pub const MESHLET_MESH_ASSET_VERSION: u64 = 7; // Tessera: 4 adds vertex colours, 5 a second UV set, 6 pages, 7 meshlet pages
 
 /// A mesh that has been pre-processed into multiple small clusters of triangles called meshlets.
 ///
@@ -71,7 +71,14 @@ pub struct MeshletMesh {
     /// Tessera: the first this many pages hold the coarsest level (groups nothing simpler was made from) and must
     /// always be resident: together they draw the whole mesh.
     pub(crate) root_pages: u32,
+    /// Tessera: per meshlet, its page (low 16 bits) and the page of the finer group it was simplified from (high 16
+    /// bits; [`MESHLET_NO_PAGE`] for full-detail meshlets). While that page isn't resident the meshlet draws in its
+    /// group's place. A BVH leaf's page is its first meshlet's.
+    pub(crate) meshlet_pages: Arc<[u32]>,
 }
+
+/// Tessera: "no page" in [`MeshletMesh::meshlet_pages`]; also one more than the most pages a mesh can have.
+pub const MESHLET_NO_PAGE: u32 = 0xFFFF;
 
 /// Tessera: a streaming page of a [`MeshletMesh`]: whole DAG groups, whose data are these ranges of the mesh's
 /// arrays. A page starts on a 32-bit word in every array (the position bitstream and the indices are padded).
@@ -109,6 +116,13 @@ impl MeshletMesh {
             [page.first_dependency as usize..(page.first_dependency + page.dependency_count) as usize]
     }
 
+    /// Tessera: a meshlet's page and the page of the finer group it was made from (`None` at full detail).
+    pub fn meshlet_page(&self, meshlet: usize) -> (u32, Option<u32>) {
+        let packed = self.meshlet_pages[meshlet];
+        let source = packed >> 16;
+        (packed & 0xFFFF, (source != MESHLET_NO_PAGE).then_some(source))
+    }
+
     /// Tessera: how many of the first pages are always resident (the coarsest level).
     pub fn root_pages(&self) -> u32 {
         self.root_pages
@@ -143,6 +157,27 @@ impl MeshletMesh {
             return Err(format!("{} root pages of {}", self.root_pages, self.pages.len()));
         }
         let page_of = |m: u32| self.pages.partition_point(|page| page.first_meshlet + page.meshlet_count <= m);
+        if self.meshlet_pages.len() != self.meshlets.len() {
+            return Err(format!("{} meshlet pages for {} meshlets", self.meshlet_pages.len(), self.meshlets.len()));
+        }
+        for m in 0..self.meshlets.len() {
+            let (page, source) = self.meshlet_page(m);
+            if page as usize != page_of(m as u32) {
+                return Err(format!("meshlet {m} is in page {}, not {page}", page_of(m as u32)));
+            }
+            // the finer page comes later and depends on this one (or is this one)
+            let stands_in = |source: u32| {
+                source == page
+                    || self.pages.get(source as usize).is_some_and(|finer| {
+                        self.page_dependencies(finer).contains(&page)
+                    })
+            };
+            if let Some(source) = source
+                && !stands_in(source)
+            {
+                return Err(format!("meshlet {m} in page {page} stands in for page {source}, which doesn't depend on it"));
+            }
+        }
         for node in self.bvh.iter() {
             for i in 0..8 {
                 let count = node.child_counts[i] as u32;
@@ -341,6 +376,7 @@ impl MeshletMesh {
         write_slice(&self.meshlet_cull_data, &mut writer)?;
         write_slice(&self.pages, &mut writer)?;
         write_slice(&self.page_dependencies, &mut writer)?;
+        write_slice(&self.meshlet_pages, &mut writer)?;
         writer.finish()?;
         Ok(())
     }
@@ -377,6 +413,7 @@ impl MeshletMesh {
             meshlet_cull_data: read_slice(reader)?,
             pages: read_slice(reader)?,
             page_dependencies: read_slice(reader)?,
+            meshlet_pages: read_slice(reader)?,
             aabb,
             bvh_depth,
             root_pages,

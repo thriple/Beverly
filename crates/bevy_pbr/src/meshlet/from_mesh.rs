@@ -28,6 +28,7 @@ const SIMPLIFICATION_FAILURE_PERCENTAGE: f32 = 0.60;
 /// Tessera: the size a streaming page is filled up to, in bytes on the GPU. Pages hold whole DAG groups, so most come
 /// out a little under it; a group bigger than this gets a page of its own.
 pub const MESHLET_PAGE_BYTES: u64 = 128 * 1024;
+use super::asset::MESHLET_NO_PAGE;
 
 /// Default vertex position quantization factor for use with [`MeshletMesh::from_mesh`].
 ///
@@ -241,7 +242,7 @@ impl MeshletMesh {
             has_colors,
             vertex_position_quantization_factor,
         );
-        let (bvh, aabb, depth, temp_pages, root_pages) =
+        let (bvh, aabb, depth, temp_pages, root_pages, meshlet_pages) =
             bvh.build(&mut meshlets, all_groups, &mut cull_data, &meshlet_bytes, &made_from);
 
         // Copy vertex attributes per meshlet and compress
@@ -313,6 +314,7 @@ impl MeshletMesh {
             pages: pages.into(),
             page_dependencies: page_dependencies.into(),
             root_pages,
+            meshlet_pages: meshlet_pages.into(),
         }, proxy))
     }
 }
@@ -1132,7 +1134,7 @@ impl BvhBuilder {
         cull_data: &mut Vec<TempMeshletCullData>,
         meshlet_bytes: &[u64],
         made_from: &[u32],
-    ) -> (Vec<BvhNode>, MeshletAabb, u32, Vec<TempPage>, u32) {
+    ) -> (Vec<BvhNode>, MeshletAabb, u32, Vec<TempPage>, u32, Vec<u32>) {
         // Tessera: the BVH's temporary tree first, for each level's spatial order
         let temp_root = (self.nodes.len() != 1).then(|| self.build_temp());
 
@@ -1192,6 +1194,12 @@ impl BvhBuilder {
         let mut remapped_cull_data = Vec::with_capacity(cull_data.len());
         let mut triangles = Vec::with_capacity(meshlets.triangles.len());
         let mut pages: Vec<TempPage> = Vec::with_capacity(page_count as usize);
+        // Tessera: per meshlet (after the remap), its page and the page of the finer group it was made from
+        assert!(
+            page_count < MESHLET_NO_PAGE,
+            "a meshlet mesh of {page_count} pages is too big (at most {MESHLET_NO_PAGE} pages of {MESHLET_PAGE_BYTES} bytes)"
+        );
+        let mut meshlet_pages = Vec::with_capacity(meshlets.meshlets.len());
         for &g in &order {
             let page = page_of_group[g as usize] as usize;
             if pages.len() == page {
@@ -1210,6 +1218,13 @@ impl BvhBuilder {
             let first = remap.len() as u32;
             let count = group.meshlets.len() as u32;
             for &m in &group.meshlets {
+                let source = made_from[m as usize];
+                let source_page = if source == u32::MAX {
+                    MESHLET_NO_PAGE
+                } else {
+                    page_of_group[source as usize]
+                };
+                meshlet_pages.push(page as u32 | source_page << 16);
                 let mut meshlet = meshlets.meshlets[m as usize];
                 let at = meshlet.triangle_offset as usize;
                 meshlet.triangle_offset = triangles.len() as u32;
@@ -1279,6 +1294,7 @@ impl BvhBuilder {
             max_depth,
             pages,
             root_pages,
+            meshlet_pages,
         )
     }
 }

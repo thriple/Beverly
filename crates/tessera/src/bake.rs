@@ -20,7 +20,7 @@ pub const KIND: &str = "meshlet";
 
 /// The version of these bytes and of what this module does to a mesh before Bevy's builder; bumped when either
 /// changes, so old bakes are made again.
-pub const FORMAT_VERSION: u32 = 5;
+pub const FORMAT_VERSION: u32 = 6;
 
 const MAGIC: &[u8; 4] = b"TSRA";
 
@@ -302,6 +302,14 @@ mod tests {
         assert!(bytes.iter().all(|&b| b <= MESHLET_PAGE_BYTES), "{bytes:?}");
         let full = bytes[..bytes.len() - 1].iter().filter(|&&b| b * 4 >= MESHLET_PAGE_BYTES * 3).count();
         assert!(full * 4 >= (bytes.len() - 1) * 3, "{bytes:?}");
+        // the root pages' meshlets are all simplified ones, the last page's all full detail (the finest level is
+        // packed last); every simplified meshlet stands in for a finer page at or after its own
+        let meshlets = |page: &bevy_pbr::experimental::meshlet::MeshletPage| {
+            (page.first_meshlet..page.first_meshlet + page.meshlet_count).map(|m| meshlet.meshlet_page(m as usize))
+        };
+        assert!(pages[..roots].iter().flat_map(meshlets).all(|(_, source)| source.is_some()));
+        assert!(meshlets(pages.last().unwrap()).all(|(_, source)| source.is_none()));
+        assert!(pages.iter().flat_map(meshlets).all(|(page, source)| source.is_none_or(|s| s >= page)));
     }
 
     #[test]

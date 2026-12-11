@@ -122,8 +122,9 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
      contiguous, word-aligned range of every array; `check_pages()` checks it. Nothing streams yet: the whole mesh
      is still uploaded.
    - **Left, in order:**
-     2. Per meshlet, the page holding the finer group it was made from (so a stand-in knows whether it must draw in
-        that group's place), and per BVH leaf the page of its group (the leaves have 8 bytes of padding).
+     2. ✅ (2026-12-11) Per meshlet, its page and the page of the finer group it was made from
+        (`meshlet_page()`), so a stand-in knows whether it must draw in that group's place; a BVH leaf's page is its
+        first meshlet's.
      3. GPU residency: a fixed-size page pool on the GPU, filled page by page from the mesh's bytes kept on the CPU;
         culling skips leaves whose page isn't resident and draws their stand-ins instead; root pages always loaded.
      4. Feedback and the loader: culling records the pages it wanted and didn't have, the CPU reads them back a frame
@@ -241,6 +242,32 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
 Bevy's meshlet path: `vg-render` saves a lit, shadowed picture of the test mesh. Slowly, so it is a correctness check,
 not a speed one.
+
+### 2026-12-11 (Guam): job 9 part 2, each meshlet's pages 🔶
+- **Merge:** nothing new on main.
+- **What changed** (`crates/bevy_pbr/src/meshlet/from_mesh.rs`, `asset.rs`): `MeshletMesh` gains `meshlet_pages`,
+  one `u32` per meshlet: its own page (low 16 bits) and the page of the finer group it was simplified from (high
+  16 bits, `MESHLET_NO_PAGE` = 0xFFFF for full-detail meshlets). Read with `meshlet_page(m)`. `check_pages()` now
+  also checks that each meshlet's own page is the page its range is in, and that the finer page is its own page or
+  depends on it. Bevy's format version is 7 and the bake's `FORMAT_VERSION` 6.
+- **API decisions (engine only):**
+  - The plan said "per BVH leaf the page of its group, in the leaves' 8 bytes of padding". Those 8 bytes are per
+    node, not per child, and a node has 8 children, so they can't hold it. A leaf's page is instead its first
+    meshlet's, read from the same per-meshlet array the GPU will need anyway.
+  - 16 bits per page index, so a mesh can have at most 65,534 pages (8 GiB on the GPU). The bake stops with a
+    clear message past that; no mesh Beverly makes comes near it.
+- **Tests:** tessera's `pages_cover_the_mesh_coarsest_first` also checks that the root pages' meshlets are all
+  simplified ones, the last page's are all full detail, and every stand-in points at its own or a later page.
+  **Proof:** with each meshlet's own page written one too high (temporarily), the test failed with "meshlet 0 is in
+  page 0, not 1"; the file was put back from a copy.
+- **Numbers** (`vg-bake`): unchanged from part 1 (281 pages, 95% full, 1 root page); the new array is 4 bytes per
+  meshlet.
+- **Checks:**
+  - `vg-render`: every case, full and `fallback`, all exit 0 with the same numbers as part 1
+  - feature off: `cargo build` ✅, `cargo test` ✅ (128)
+  - `--features tessera`: `cargo build` ✅, `cargo test` ✅ (128)
+  - tessera crate tests ✅ (12); the fork's `raster_hooks` unit test ✅ (1)
+  - `tools/run-tests.sh` ✅ (all 31)
 
 ### 2026-12-10 (Guam): job 9 part 1, streaming pages at bake time 🔶
 - **Merge:** nothing new on main.

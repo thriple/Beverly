@@ -28,7 +28,7 @@ pub use self::raster_hooks::{
 };
 pub use self::asset::{
     MeshletMesh, MeshletMeshLoader, MeshletMeshSaveOrLoadError, MeshletMeshSaver, MeshletPage,
-    MESHLET_MESH_ASSET_VERSION,
+    MESHLET_MESH_ASSET_VERSION, MESHLET_NO_PAGE,
 };
 #[cfg(feature = "meshlet_processor")]
 pub use self::from_mesh::{
