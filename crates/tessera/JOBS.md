@@ -125,8 +125,13 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
      2. ✅ (2026-12-11) Per meshlet, its page and the page of the finer group it was made from
         (`meshlet_page()`), so a stand-in knows whether it must draw in that group's place; a BVH leaf's page is its
         first meshlet's.
-     3. GPU residency: a fixed-size page pool on the GPU, filled page by page from the mesh's bytes kept on the CPU;
-        culling skips leaves whose page isn't resident and draws their stand-ins instead; root pages always loaded.
+     3. GPU residency, in two parts:
+        - 3a ✅ (2026-12-12) Upload by page: the BVH, meshlets and cull data stay resident; each page's vertex data
+          and indices are their own slices of the GPU buffers, its meshlets rewritten to point at them when it loads;
+          the mesh's data stays on the CPU to load pages from. Every page is still loaded.
+        - 3b A byte budget for the page data (a "pool"), the per-meshlet pages on the GPU and a resident flag per
+          page; culling skips leaves whose page isn't resident and draws their stand-ins instead; root pages are
+          always loaded.
      4. Feedback and the loader: culling records the pages it wanted and didn't have, the CPU reads them back a frame
         later, loads them (dependencies first) and drops pages unused for longest when the pool is full.
      5. Memory report against `cluster_buffer_slots`, a `vg-render` case that streams with a small pool (it must
@@ -242,6 +247,34 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
 Bevy's meshlet path: `vg-render` saves a lit, shadowed picture of the test mesh. Slowly, so it is a correctness check,
 not a speed one.
+
+### 2026-12-12 (Guam): job 9 part 3a, uploading by page 🔶
+- **Merge:** nothing new on main.
+- **Split:** part 3 (GPU residency) was too big for one run, so it is now 3a (this) and 3b (the budget, the flags on
+  the GPU and culling that draws stand-ins).
+- **What changed** (`crates/bevy_pbr/src/meshlet/meshlet_mesh_manager.rs`, `persistent_buffer.rs`):
+  - The manager keeps each mesh as a `ResidentMeshletMesh`: the mesh's data (kept on the CPU, to load pages from),
+    the always-resident slices (BVH, meshlets, cull data) and, per page, the six slices it is loaded into (positions,
+    normals, UVs, colours, second UVs, indices), or `None` while it isn't.
+  - `load_page` uploads one page's vertex data and indices, and writes its meshlets again with offsets relative to
+    the page, placed where it landed (`PersistentGpuBuffer::queue_write_at`, new: a write over a slice already
+    allocated). `remove` frees each loaded page's slices.
+  - A mesh still loads all its pages at once, so nothing looks different and memory use is unchanged on the GPU.
+    On the CPU, each mesh's data now stays in memory (it was handed to the GPU and dropped before).
+- **API decision (engine only):** the "pool" is the existing GPU buffers with their range allocator, not a separate
+  fixed-slot buffer: pages differ in how their 128 KiB splits between positions, attributes and indices, so fixed
+  slots per buffer would waste space. 3b caps their bytes instead.
+- **Proof** (the 281-page test mesh, `vg-render draw`, compared pixel by pixel with the normal picture): loading
+  pages in sequence puts each one where its old offsets already pointed, so that alone proves nothing. With the
+  pages loaded in reverse order (temporarily), the picture was the same (0 pixels differ by more than 2); in
+  reverse order without the per-page rewrite of the meshlets, 266,942 pixels differed. The file was put back from a
+  copy.
+- **Checks:**
+  - `vg-render`: every case, full and `fallback`, all exit 0 with the same numbers as before
+  - feature off: `cargo build` ✅, `cargo test` ✅ (128)
+  - `--features tessera`: `cargo build` ✅, `cargo test` ✅ (128)
+  - tessera crate tests ✅ (12); the fork's `raster_hooks` unit test ✅ (1)
+  - `tools/run-tests.sh` ✅ (all 31)
 
 ### 2026-12-11 (Guam): job 9 part 2, each meshlet's pages 🔶
 - **Merge:** nothing new on main.

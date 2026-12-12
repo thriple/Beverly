@@ -58,6 +58,18 @@ impl<T: PersistentGpuBufferable> PersistentGpuBuffer<T> {
         buffer_slice
     }
 
+    /// Tessera: queue a write over a slice already in the buffer (from an earlier [`Self::queue_write`]), replacing
+    /// what is there.
+    pub fn queue_write_at(
+        &mut self,
+        data: T,
+        metadata: T::Metadata,
+        buffer_slice: Range<BufferAddress>,
+    ) {
+        debug_assert_eq!(data.size_in_bytes() as u64, buffer_slice.end - buffer_slice.start);
+        self.write_queue.push((data, metadata, buffer_slice));
+    }
+
     /// Upload all pending data to the GPU buffer.
     pub fn perform_writes(&mut self, render_queue: &RenderQueue, render_device: &RenderDevice) {
         if self.allocation_planner.initial_range().end > self.buffer.size() {

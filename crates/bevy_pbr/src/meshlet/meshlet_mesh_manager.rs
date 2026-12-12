@@ -31,8 +31,20 @@ pub struct MeshletMeshManager {
     pub bvh_nodes: PersistentGpuBuffer<Arc<[BvhNode]>>,
     pub meshlets: PersistentGpuBuffer<Arc<[Meshlet]>>,
     pub meshlet_cull_data: PersistentGpuBuffer<Arc<[MeshletCullData]>>,
-    meshlet_mesh_slices:
-        HashMap<AssetId<MeshletMesh>, ([Range<BufferAddress>; 9], MeshletAabb, u32)>,
+    /// Tessera: each mesh on the GPU, by page
+    meshlet_meshes: HashMap<AssetId<MeshletMesh>, ResidentMeshletMesh>,
+}
+
+/// Tessera: a [`MeshletMesh`] on the GPU. Its BVH, meshlets and cull data are always resident; its vertex data and
+/// indices are loaded page by page. Its data stays on the CPU too, to load pages from.
+struct ResidentMeshletMesh {
+    mesh: MeshletMesh,
+    bvh_nodes: Range<BufferAddress>,
+    meshlets: Range<BufferAddress>,
+    meshlet_cull_data: Range<BufferAddress>,
+    /// Per page, where it is loaded (positions, normals, UVs, colours, second UVs, indices), or `None` while it
+    /// isn't. A page's meshlets point into its slices only while it is loaded.
+    pages: Vec<Option<[Range<BufferAddress>; 6]>>,
 }
 
 pub fn init_meshlet_mesh_manager(mut commands: Commands, render_device: Res<RenderDevice>) {
@@ -46,7 +58,7 @@ pub fn init_meshlet_mesh_manager(mut commands: Commands, render_device: Res<Rend
         bvh_nodes: PersistentGpuBuffer::new("meshlet_bvh_nodes", &render_device),
         meshlets: PersistentGpuBuffer::new("meshlets", &render_device),
         meshlet_cull_data: PersistentGpuBuffer::new("meshlet_cull_data", &render_device),
-        meshlet_mesh_slices: HashMap::default(),
+        meshlet_meshes: HashMap::default(),
     });
 }
 
@@ -57,100 +69,115 @@ impl MeshletMeshManager {
         asset_id: AssetId<MeshletMesh>,
         assets: &mut Assets<MeshletMesh>,
     ) -> (u32, MeshletAabb, u32) {
-        let queue_meshlet_mesh = |asset_id: &AssetId<MeshletMesh>| {
-            let meshlet_mesh = assets.remove_untracked(*asset_id).expect(
+        // If the MeshletMesh asset has not been uploaded to the GPU yet, queue it for uploading
+        // Tessera: the always-resident parts, then every page (streaming chooses pages later)
+        if !self.meshlet_meshes.contains_key(&asset_id) {
+            let mesh = assets.remove_untracked(asset_id).expect(
                 "MeshletMesh asset was already unloaded but is not registered with MeshletMeshManager",
             );
-
-            let vertex_positions_slice = self
-                .vertex_positions
-                .queue_write(Arc::clone(&meshlet_mesh.vertex_positions), ());
-            let vertex_normals_slice = self
-                .vertex_normals
-                .queue_write(Arc::clone(&meshlet_mesh.vertex_normals), ());
-            let vertex_uvs_slice = self
-                .vertex_uvs
-                .queue_write(Arc::clone(&meshlet_mesh.vertex_uvs), ());
-            let vertex_colors = if meshlet_mesh.vertex_colors.is_empty() {
-                core::iter::repeat_n(u32::MAX, meshlet_mesh.vertex_normals.len()).collect()
-            } else {
-                Arc::clone(&meshlet_mesh.vertex_colors)
-            };
-            let vertex_colors_slice = self.vertex_colors.queue_write(vertex_colors, ());
-            let vertex_uvs_b = if meshlet_mesh.vertex_uvs_b.is_empty() {
-                Arc::clone(&meshlet_mesh.vertex_uvs)
-            } else {
-                Arc::clone(&meshlet_mesh.vertex_uvs_b)
-            };
-            let vertex_uvs_b_slice = self.vertex_uvs_b.queue_write(vertex_uvs_b, ());
-            let indices_slice = self
-                .indices
-                .queue_write(Arc::clone(&meshlet_mesh.indices), ());
-            let meshlets_slice = self.meshlets.queue_write(
-                Arc::clone(&meshlet_mesh.meshlets),
-                (
-                    vertex_positions_slice.start,
-                    vertex_normals_slice.start,
-                    indices_slice.start,
-                ),
-            );
-            let base_meshlet_index = (meshlets_slice.start / size_of::<Meshlet>() as u64) as u32;
-            let bvh_node_slice = self
+            // the offsets are placeholders: each page's meshlets are written again when it loads
+            let meshlets = self.meshlets.queue_write(Arc::clone(&mesh.meshlets), (0, 0, 0));
+            let base_meshlet_index = (meshlets.start / size_of::<Meshlet>() as u64) as u32;
+            let bvh_nodes = self
                 .bvh_nodes
-                .queue_write(Arc::clone(&meshlet_mesh.bvh), base_meshlet_index);
-            let meshlet_cull_data_slice = self
+                .queue_write(Arc::clone(&mesh.bvh), base_meshlet_index);
+            let meshlet_cull_data = self
                 .meshlet_cull_data
-                .queue_write(Arc::clone(&meshlet_mesh.meshlet_cull_data), ());
+                .queue_write(Arc::clone(&mesh.meshlet_cull_data), ());
+            let mut resident = ResidentMeshletMesh {
+                pages: vec![None; mesh.pages.len()],
+                mesh,
+                bvh_nodes,
+                meshlets,
+                meshlet_cull_data,
+            };
+            for page in 0..resident.pages.len() {
+                self.load_page(&mut resident, page);
+            }
+            self.meshlet_meshes.insert(asset_id, resident);
+        }
 
-            (
-                [
-                    vertex_positions_slice,
-                    vertex_normals_slice,
-                    vertex_uvs_slice,
-                    indices_slice,
-                    bvh_node_slice,
-                    meshlets_slice,
-                    meshlet_cull_data_slice,
-                    vertex_colors_slice,
-                    vertex_uvs_b_slice,
-                ],
-                meshlet_mesh.aabb,
-                meshlet_mesh.bvh_depth,
-            )
-        };
-
-        // If the MeshletMesh asset has not been uploaded to the GPU yet, queue it for uploading
-        let ([_, _, _, _, bvh_node_slice, _, _, _, _], aabb, bvh_depth) = self
-            .meshlet_mesh_slices
-            .entry(asset_id)
-            .or_insert_with_key(queue_meshlet_mesh)
-            .clone();
-
+        let resident = &self.meshlet_meshes[&asset_id];
         (
-            (bvh_node_slice.start / size_of::<BvhNode>() as u64) as u32,
-            aabb,
-            bvh_depth,
+            (resident.bvh_nodes.start / size_of::<BvhNode>() as u64) as u32,
+            resident.mesh.aabb,
+            resident.mesh.bvh_depth,
         )
     }
 
+    /// Tessera: loads a page's vertex data and indices, and points its meshlets at them.
+    fn load_page(&mut self, resident: &mut ResidentMeshletMesh, page: usize) {
+        let mesh = &resident.mesh;
+        let p = mesh.pages[page];
+        let range = |first: u32, count: u32| first as usize..(first + count) as usize;
+        let attributes = range(p.first_vertex_attribute, p.vertex_attribute_count);
+
+        let positions = self.vertex_positions.queue_write(
+            Arc::from(&mesh.vertex_positions[range(p.first_position_word, p.position_words)]),
+            (),
+        );
+        let normals = self
+            .vertex_normals
+            .queue_write(Arc::from(&mesh.vertex_normals[attributes.clone()]), ());
+        let uvs = self
+            .vertex_uvs
+            .queue_write(Arc::from(&mesh.vertex_uvs[attributes.clone()]), ());
+        let colors: Arc<[u32]> = if mesh.vertex_colors.is_empty() {
+            core::iter::repeat_n(u32::MAX, attributes.len()).collect()
+        } else {
+            Arc::from(&mesh.vertex_colors[attributes.clone()])
+        };
+        let colors = self.vertex_colors.queue_write(colors, ());
+        let uvs_b = if mesh.vertex_uvs_b.is_empty() {
+            &mesh.vertex_uvs[attributes.clone()]
+        } else {
+            &mesh.vertex_uvs_b[attributes.clone()]
+        };
+        let uvs_b = self.vertex_uvs_b.queue_write(Arc::from(uvs_b), ());
+        let indices = self.indices.queue_write(
+            Arc::from(&mesh.indices[range(p.first_index_byte, p.index_bytes)]),
+            (),
+        );
+
+        // its meshlets, made relative to the page's own data, then placed where that was loaded
+        let meshlets: Arc<[Meshlet]> = mesh.meshlets[range(p.first_meshlet, p.meshlet_count)]
+            .iter()
+            .map(|meshlet| Meshlet {
+                start_vertex_position_bit: meshlet.start_vertex_position_bit
+                    - p.first_position_word * 32,
+                start_vertex_attribute_id: meshlet.start_vertex_attribute_id
+                    - p.first_vertex_attribute,
+                start_index_id: meshlet.start_index_id - p.first_index_byte,
+                ..*meshlet
+            })
+            .collect();
+        let at = resident.meshlets.start + (p.first_meshlet as usize * size_of::<Meshlet>()) as u64;
+        let end = at + (p.meshlet_count as usize * size_of::<Meshlet>()) as u64;
+        self.meshlets.queue_write_at(
+            meshlets,
+            (positions.start, normals.start, indices.start),
+            at..end,
+        );
+
+        resident.pages[page] = Some([positions, normals, uvs, colors, uvs_b, indices]);
+    }
+
     pub fn remove(&mut self, asset_id: &AssetId<MeshletMesh>) {
-        if let Some((
-            [vertex_positions_slice, vertex_normals_slice, vertex_uvs_slice, indices_slice, bvh_node_slice, meshlets_slice, meshlet_cull_data_slice, vertex_colors_slice, vertex_uvs_b_slice],
-            _,
-            _,
-        )) = self.meshlet_mesh_slices.remove(asset_id)
-        {
-            self.vertex_positions
-                .mark_slice_unused(vertex_positions_slice);
-            self.vertex_normals.mark_slice_unused(vertex_normals_slice);
-            self.vertex_uvs.mark_slice_unused(vertex_uvs_slice);
-            self.vertex_colors.mark_slice_unused(vertex_colors_slice);
-            self.vertex_uvs_b.mark_slice_unused(vertex_uvs_b_slice);
-            self.indices.mark_slice_unused(indices_slice);
-            self.bvh_nodes.mark_slice_unused(bvh_node_slice);
-            self.meshlets.mark_slice_unused(meshlets_slice);
+        if let Some(resident) = self.meshlet_meshes.remove(asset_id) {
+            for [positions, normals, uvs, colors, uvs_b, indices] in
+                resident.pages.into_iter().flatten()
+            {
+                self.vertex_positions.mark_slice_unused(positions);
+                self.vertex_normals.mark_slice_unused(normals);
+                self.vertex_uvs.mark_slice_unused(uvs);
+                self.vertex_colors.mark_slice_unused(colors);
+                self.vertex_uvs_b.mark_slice_unused(uvs_b);
+                self.indices.mark_slice_unused(indices);
+            }
+            self.bvh_nodes.mark_slice_unused(resident.bvh_nodes);
+            self.meshlets.mark_slice_unused(resident.meshlets);
             self.meshlet_cull_data
-                .mark_slice_unused(meshlet_cull_data_slice);
+                .mark_slice_unused(resident.meshlet_cull_data);
         }
     }
 }
