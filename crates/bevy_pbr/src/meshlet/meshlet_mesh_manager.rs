@@ -31,8 +31,15 @@ pub struct MeshletMeshManager {
     pub bvh_nodes: PersistentGpuBuffer<Arc<[BvhNode]>>,
     pub meshlets: PersistentGpuBuffer<Arc<[Meshlet]>>,
     pub meshlet_cull_data: PersistentGpuBuffer<Arc<[MeshletCullData]>>,
+    /// Tessera: per meshlet, in step with `meshlets`: bit 0, its page is loaded; bit 1, it stands in for a finer page
+    /// that isn't loaded (so it draws even if its error shows)
+    pub meshlet_residency: PersistentGpuBuffer<Arc<[u32]>>,
     /// Tessera: each mesh on the GPU, by page
     meshlet_meshes: HashMap<AssetId<MeshletMesh>, ResidentMeshletMesh>,
+    /// Tessera: [`super::MeshletPlugin::page_budget`]
+    page_budget: Option<u64>,
+    /// Tessera: the bytes of page data loaded now, over all meshes
+    loaded_page_bytes: u64,
 }
 
 /// Tessera: a [`MeshletMesh`] on the GPU. Its BVH, meshlets and cull data are always resident; its vertex data and
@@ -42,12 +49,17 @@ struct ResidentMeshletMesh {
     bvh_nodes: Range<BufferAddress>,
     meshlets: Range<BufferAddress>,
     meshlet_cull_data: Range<BufferAddress>,
+    meshlet_residency: Range<BufferAddress>,
     /// Per page, where it is loaded (positions, normals, UVs, colours, second UVs, indices), or `None` while it
     /// isn't. A page's meshlets point into its slices only while it is loaded.
     pages: Vec<Option<[Range<BufferAddress>; 6]>>,
 }
 
-pub fn init_meshlet_mesh_manager(mut commands: Commands, render_device: Res<RenderDevice>) {
+pub fn init_meshlet_mesh_manager(
+    mut commands: Commands,
+    render_device: Res<RenderDevice>,
+    page_budget: Option<u64>,
+) {
     commands.insert_resource(MeshletMeshManager {
         vertex_positions: PersistentGpuBuffer::new("meshlet_vertex_positions", &render_device),
         vertex_normals: PersistentGpuBuffer::new("meshlet_vertex_normals", &render_device),
@@ -58,7 +70,10 @@ pub fn init_meshlet_mesh_manager(mut commands: Commands, render_device: Res<Rend
         bvh_nodes: PersistentGpuBuffer::new("meshlet_bvh_nodes", &render_device),
         meshlets: PersistentGpuBuffer::new("meshlets", &render_device),
         meshlet_cull_data: PersistentGpuBuffer::new("meshlet_cull_data", &render_device),
+        meshlet_residency: PersistentGpuBuffer::new("meshlet_meshlet_residency", &render_device),
         meshlet_meshes: HashMap::default(),
+        page_budget,
+        loaded_page_bytes: 0,
     });
 }
 
@@ -70,7 +85,9 @@ impl MeshletMeshManager {
         assets: &mut Assets<MeshletMesh>,
     ) -> (u32, MeshletAabb, u32) {
         // If the MeshletMesh asset has not been uploaded to the GPU yet, queue it for uploading
-        // Tessera: the always-resident parts, then every page (streaming chooses pages later)
+        // Tessera: the always-resident parts, then its pages, coarsest first, while they fit in the budget (the root
+        // pages always); a page's dependencies come before it, so stopping at the first that doesn't fit loads
+        // every page's stand-ins
         if !self.meshlet_meshes.contains_key(&asset_id) {
             let mesh = assets.remove_untracked(asset_id).expect(
                 "MeshletMesh asset was already unloaded but is not registered with MeshletMeshManager",
@@ -90,10 +107,33 @@ impl MeshletMeshManager {
                 bvh_nodes,
                 meshlets,
                 meshlet_cull_data,
+                meshlet_residency: 0..0,
             };
+            let budget = self.page_budget.unwrap_or(u64::MAX);
             for page in 0..resident.pages.len() {
+                let bytes = streamed_bytes(&resident.mesh.pages[page]);
+                if page >= resident.mesh.root_pages as usize
+                    && self.loaded_page_bytes + bytes > budget
+                {
+                    break;
+                }
                 self.load_page(&mut resident, page);
             }
+            let residency: Arc<[u32]> = (0..resident.mesh.meshlets.len())
+                .map(|m| {
+                    let (page, source) = resident.mesh.meshlet_page(m);
+                    let loaded = resident.pages[page as usize].is_some();
+                    let stands_in = source.is_some_and(|s| resident.pages[s as usize].is_none());
+                    loaded as u32 | (stands_in as u32) << 1
+                })
+                .collect();
+            resident.meshlet_residency = self.meshlet_residency.queue_write(residency, ());
+            // read with the meshlets' indices, so allocated in step with them (as the vertex attributes are)
+            assert_eq!(
+                resident.meshlet_residency.start / 4,
+                resident.meshlets.start / size_of::<Meshlet>() as u64,
+                "meshlet residency out of step with the meshlets"
+            );
             self.meshlet_meshes.insert(asset_id, resident);
         }
 
@@ -160,13 +200,21 @@ impl MeshletMeshManager {
         );
 
         resident.pages[page] = Some([positions, normals, uvs, colors, uvs_b, indices]);
+        self.loaded_page_bytes += streamed_bytes(&p);
+    }
+
+    /// Tessera: the bytes of page data loaded now, over all meshes.
+    pub fn loaded_page_bytes(&self) -> u64 {
+        self.loaded_page_bytes
     }
 
     pub fn remove(&mut self, asset_id: &AssetId<MeshletMesh>) {
         if let Some(resident) = self.meshlet_meshes.remove(asset_id) {
-            for [positions, normals, uvs, colors, uvs_b, indices] in
-                resident.pages.into_iter().flatten()
-            {
+            for (page, slices) in resident.pages.into_iter().enumerate() {
+                let Some([positions, normals, uvs, colors, uvs_b, indices]) = slices else {
+                    continue;
+                };
+                self.loaded_page_bytes -= streamed_bytes(&resident.mesh.pages[page]);
                 self.vertex_positions.mark_slice_unused(positions);
                 self.vertex_normals.mark_slice_unused(normals);
                 self.vertex_uvs.mark_slice_unused(uvs);
@@ -178,8 +226,18 @@ impl MeshletMeshManager {
             self.meshlets.mark_slice_unused(resident.meshlets);
             self.meshlet_cull_data
                 .mark_slice_unused(resident.meshlet_cull_data);
+            self.meshlet_residency
+                .mark_slice_unused(resident.meshlet_residency);
         }
     }
+}
+
+/// Tessera: a page's bytes in the GPU buffers it loads into (positions, the four vertex attributes as uploaded, with
+/// white colours and copied UVs where the mesh has none, and indices).
+fn streamed_bytes(page: &super::asset::MeshletPage) -> u64 {
+    page.position_words as u64 * 4
+        + page.vertex_attribute_count as u64 * (4 + 8 + 4 + 8)
+        + page.index_bytes as u64
 }
 
 /// Upload all newly queued [`MeshletMesh`] asset data to the GPU.
@@ -214,5 +272,8 @@ pub fn perform_pending_meshlet_mesh_writes(
         .perform_writes(&render_queue, &render_device);
     meshlet_mesh_manager
         .meshlet_cull_data
+        .perform_writes(&render_queue, &render_device);
+    meshlet_mesh_manager
+        .meshlet_residency
         .perform_writes(&render_queue, &render_device);
 }

@@ -16,6 +16,7 @@ import package::meshlet::bindings::{
     meshlet_meshlet_cull_queue,
     meshlet_instance_raster,
     meshlet_raster_bin_counts,
+    meshlet_meshlet_residency,
 };
 import package::meshlet::cull_shared::{
     ScreenAabb,
@@ -44,8 +45,10 @@ fn cull_clusters(@builtin(global_invocation_id) global_invocation_id: vec3<u32>)
     let lod_sphere = (*cull_data).lod_group_sphere;
 
     let is_imperceptible = lod_error_is_imperceptible(lod_sphere, error, instance_id);
+    // Tessera: a meshlet standing in for a finer page that isn't loaded draws even if its error shows
+    let stands_in = (meshlet_meshlet_residency[instanced_offset.offset] & 2u) != 0u;
     // Error and frustum cull, in both passes
-    if !is_imperceptible || !aabb_in_frustum(aabb, instance_id) { return; }
+    if !(is_imperceptible || stands_in) || !aabb_in_frustum(aabb, instance_id) { return; }
 
     // If we pass, try occlusion culling
     // If this node was occluded, push it's children to the second pass to check against this frame's HZB

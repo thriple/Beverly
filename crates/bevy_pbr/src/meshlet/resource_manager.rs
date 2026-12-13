@@ -259,6 +259,8 @@ impl ResourceManager {
                         storage_buffer_sized(false, None),
                         // Tessera: per-instance raster bin and reach
                         storage_buffer_read_only_sized(false, None),
+                        // Tessera: per-meshlet page residency
+                        storage_buffer_read_only_sized(false, None),
                     ),
                 ),
             ),
@@ -282,6 +284,8 @@ impl ResourceManager {
                         storage_buffer_sized(false, None),
                         storage_buffer_sized(false, None),
                         // Tessera: per-instance raster bin and reach
+                        storage_buffer_read_only_sized(false, None),
+                        // Tessera: per-meshlet page residency
                         storage_buffer_read_only_sized(false, None),
                     ),
                 ),
@@ -308,6 +312,8 @@ impl ResourceManager {
                         storage_buffer_read_only_sized(false, None),
                         // Tessera: each raster bin's hardware cluster count
                         storage_buffer_sized(false, None),
+                        // Tessera: per-meshlet page residency
+                        storage_buffer_read_only_sized(false, None),
                     ),
                 ),
             ),
@@ -331,6 +337,8 @@ impl ResourceManager {
                         storage_buffer_read_only_sized(false, None),
                         // Tessera: each raster bin's hardware cluster count
                         storage_buffer_sized(false, None),
+                        // Tessera: per-meshlet page residency
+                        storage_buffer_read_only_sized(false, None),
                     ),
                 ),
             ),
@@ -1108,6 +1116,7 @@ pub fn prepare_meshlet_view_bind_groups(
             meshlet_mesh_manager.vertex_uvs.buffer_id(),
             meshlet_mesh_manager.vertex_colors.buffer_id(),
             meshlet_mesh_manager.vertex_uvs_b.buffer_id(),
+            meshlet_mesh_manager.meshlet_residency.buffer_id(),
         ]
         .map(|id| BindKey::Buffer(Some(id))),
     );
@@ -1236,6 +1245,7 @@ pub fn prepare_meshlet_view_bind_groups(
                     .as_entire_binding(),
                 view_resources.second_bvh_cull_queue.as_entire_binding(),
                 instance_manager.instance_raster.binding().unwrap(),
+                meshlet_mesh_manager.meshlet_residency.binding(),
             )),
         );
 
@@ -1274,6 +1284,7 @@ pub fn prepare_meshlet_view_bind_groups(
                     .as_entire_binding(),
                 view_resources.second_bvh_cull_queue.as_entire_binding(),
                 instance_manager.instance_raster.binding().unwrap(),
+                meshlet_mesh_manager.meshlet_residency.binding(),
             )),
         );
 
@@ -1307,6 +1318,7 @@ pub fn prepare_meshlet_view_bind_groups(
                     .as_entire_binding(),
                 view_resources.meshlet_cull_queue.as_entire_binding(),
                 instance_manager.instance_raster.binding().unwrap(),
+                meshlet_mesh_manager.meshlet_residency.binding(),
             )),
         );
 
@@ -1340,6 +1352,7 @@ pub fn prepare_meshlet_view_bind_groups(
                     .as_entire_binding(),
                 view_resources.meshlet_cull_queue.as_entire_binding(),
                 instance_manager.instance_raster.binding().unwrap(),
+                meshlet_mesh_manager.meshlet_residency.binding(),
             )),
         );
 
@@ -1373,6 +1386,7 @@ pub fn prepare_meshlet_view_bind_groups(
                 view_resources.meshlet_cull_queue.as_entire_binding(),
                 instance_manager.instance_raster.binding().unwrap(),
                 resource_manager.raster_bin_counts.as_entire_binding(),
+                meshlet_mesh_manager.meshlet_residency.binding(),
             )),
         );
 
@@ -1402,6 +1416,7 @@ pub fn prepare_meshlet_view_bind_groups(
                 view_resources.meshlet_cull_queue.as_entire_binding(),
                 instance_manager.instance_raster.binding().unwrap(),
                 resource_manager.raster_bin_counts.as_entire_binding(),
+                meshlet_mesh_manager.meshlet_residency.binding(),
             )),
         );
 

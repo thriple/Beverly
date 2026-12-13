@@ -133,6 +133,12 @@ pub struct MeshletPlugin {
     /// LOD and the culling. Work in progress: so far the clusters only take the hardware route; the main view still
     /// needs its 32-bit target, so don't turn this on for a card without the full features yet.
     pub fallback: bool,
+    /// Tessera: how many bytes of page data (each page's vertex data and indices; see [`MeshletMesh::pages`]) may be
+    /// on the GPU, or `None` for no limit. Each mesh's root pages always load. Past the budget a mesh draws coarser:
+    /// its pages that don't fit aren't loaded, and the simpler meshlets made from them draw in their place.
+    /// Streaming in the pages a view needs is work in progress: for now the pages that load are each mesh's
+    /// coarsest, in the order meshes arrive.
+    pub page_budget: Option<u64>,
 }
 
 impl MeshletPlugin {
@@ -197,6 +203,11 @@ impl Plugin for MeshletPlugin {
         }
 
         let fallback = self.fallback;
+        let page_budget = self.page_budget;
+        let init_meshlet_mesh_manager =
+            move |commands: Commands, render_device: Res<RenderDevice>| {
+                init_meshlet_mesh_manager(commands, render_device, page_budget);
+            };
         let init_resource_manager_system =
             move |mut commands: Commands, render_device: Res<RenderDevice>| {
                 commands

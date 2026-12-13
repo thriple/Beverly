@@ -129,9 +129,9 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
         - 3a ✅ (2026-12-12) Upload by page: the BVH, meshlets and cull data stay resident; each page's vertex data
           and indices are their own slices of the GPU buffers, its meshlets rewritten to point at them when it loads;
           the mesh's data stays on the CPU to load pages from. Every page is still loaded.
-        - 3b A byte budget for the page data (a "pool"), the per-meshlet pages on the GPU and a resident flag per
-          page; culling skips leaves whose page isn't resident and draws their stand-ins instead; root pages are
-          always loaded.
+        - 3b ✅ (2026-12-13) `MeshletPlugin::page_budget`: page data past it isn't loaded (root pages always
+          are); a per-meshlet residency flag on the GPU; culling skips groups whose page isn't loaded and draws
+          their stand-ins instead (`vg-render stand-ins`).
      4. Feedback and the loader: culling records the pages it wanted and didn't have, the CPU reads them back a frame
         later, loads them (dependencies first) and drops pages unused for longest when the pool is full.
      5. Memory report against `cluster_buffer_slots`, a `vg-render` case that streams with a small pool (it must
@@ -227,6 +227,10 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
   - The meshlet material pass picks its pipeline by material type, not by each material's shader. So a
     `ShaderMaterial` on virtual geometry draws every instance with one fragment shader until that is keyed per
     material too. That belongs with main's wiring of `shaders` onto split meshes.
+- **The page budget (job 9, 2026-12-13):** `MeshletPlugin` has a new field, `page_budget: Option<u64>` (bytes of
+  page data on the GPU; `None` for no limit). Main's wiring passes `None` until streaming is finished (job 9 part 4
+  loads the pages a view needs; until then a budget just keeps each mesh's coarsest pages). The budget's size, and
+  whether it shows in the editor, is for later: `budget-readout` and `quality-tiers` on main's roadmap.
 - **Known limit, camera viewports (job 6):** the meshlet passes size their depth targets to a camera's viewport but
   draw into the whole render target, so a camera with a `viewport` smaller than its target fails wgpu validation
   ("attachments have differing sizes") in `meshlet_main_opaque_pass`. Beverly's cameras don't use viewports today;
@@ -247,6 +251,36 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
 Bevy's meshlet path: `vg-render` saves a lit, shadowed picture of the test mesh. Slowly, so it is a correctness check,
 not a speed one.
+
+### 2026-12-13 (Guam): job 9 part 3b, the page budget and stand-ins 🔶
+- **Merge:** nothing new on main.
+- **What changed** (`crates/bevy_pbr/src/meshlet/`):
+  - `MeshletPlugin::page_budget: Option<u64>`: the bytes of page data (vertex data and indices) the GPU may hold.
+    When a mesh arrives its pages load coarsest first until the next doesn't fit (root pages always). A page's
+    dependencies are always earlier, so every unloaded page's stand-ins are loaded.
+  - The manager writes one flag word per meshlet (`meshlet_residency`, a buffer in step with the meshlets): bit 0,
+    its page is loaded; bit 1, it stands in for a finer page that isn't. It is bound last in the BVH and cluster
+    culling passes (`bindings.wesl`), and is part of the bind groups' cache key.
+  - `cull_bvh.wesl`: a leaf whose group's page isn't loaded is skipped. `cull_clusters.wesl`: a meshlet with bit 1
+    draws even when its error would show. The LOD errors only grow from a group to the simpler groups made from it,
+    so whenever a group is needed and missing, the group holding its stand-ins is entered and they draw.
+  - `loaded_page_bytes()` reports the bytes loaded (for part 5's memory report).
+- **API decisions (engine only):** one flag word per meshlet rather than page ids plus a per-page table: the GPU reads
+  one word, and the CPU updates the flags when a page comes or goes (it knows each page's stand-ins). The budget
+  counts colours and second UVs even for meshes without them, because the manager uploads white and a copy of the
+  UVs for those.
+- **New `vg-render` case `stand-ins`:** `draw` with a budget of 0, so only the test mesh's root page loads (0.1 MiB
+  of 33.4). It drew the coarse version (234,982 pixels against `draw`'s 236,802: the same silhouette, with
+  visibly bigger triangles and no holes).
+  **Proof:** with the stand-in bit ignored in `cull_clusters.wesl` (temporarily), `stand-ins` drew nothing (0 pixels,
+  exit 1). The file was put back from a copy and compared identical.
+- **Checks:**
+  - `vg-render`: every case, full and `fallback`, all exit 0 with the same numbers as before; `stand-ins` (new)
+    drew 234,982 pixels in both
+  - feature off: `cargo build` ✅, `cargo test` ✅ (128)
+  - `--features tessera`: `cargo build` ✅, `cargo test` ✅ (128)
+  - tessera crate tests ✅ (12); the fork's `raster_hooks` unit test ✅ (1)
+  - `tools/run-tests.sh` ✅ (all 31)
 
 ### 2026-12-12 (Guam): job 9 part 3a, uploading by page 🔶
 - **Merge:** nothing new on main.

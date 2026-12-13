@@ -212,6 +212,16 @@ struct MeshletInstanceRaster {
 @group(0) @binding(14) var<storage, read_write> meshlet_raster_bin_counts: array<atomic<u32>>;
 @if(MESHLET_CLUSTER_CULLING_PASS && !MESHLET_FIRST_CULLING_PASS)
 @group(0) @binding(12) var<storage, read_write> meshlet_raster_bin_counts: array<atomic<u32>>;
+// Tessera: per meshlet, bit 0: its page is loaded; bit 1: it stands in for a finer page that isn't (it draws even
+// if its error shows). Last in the BVH and cluster culling layouts.
+@if(MESHLET_BVH_CULLING_PASS && MESHLET_FIRST_CULLING_PASS)
+@group(0) @binding(18) var<storage, read> meshlet_meshlet_residency: array<u32>;
+@if(MESHLET_BVH_CULLING_PASS && !MESHLET_FIRST_CULLING_PASS)
+@group(0) @binding(15) var<storage, read> meshlet_meshlet_residency: array<u32>;
+@if(MESHLET_CLUSTER_CULLING_PASS && MESHLET_FIRST_CULLING_PASS)
+@group(0) @binding(15) var<storage, read> meshlet_meshlet_residency: array<u32>;
+@if(MESHLET_CLUSTER_CULLING_PASS && !MESHLET_FIRST_CULLING_PASS)
+@group(0) @binding(13) var<storage, read> meshlet_meshlet_residency: array<u32>;
 
 @if(MESHLET_VISIBILITY_BUFFER_RASTER_PASS) {
 @group(0) @binding(0) var<storage, read> meshlet_raster_clusters: array<InstancedOffset>; // Per cluster

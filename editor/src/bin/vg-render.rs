@@ -28,6 +28,8 @@
 //! `deferred-lit` compares, as `tiling` does, a lit plane under a point light on deferred cameras (no hooks): deferred
 //! lighting must light a meshlet mesh as it lights an ordinary one (it once didn't, when Bevy's own prepass happened to
 //! run after the meshlet one and cleared its G-buffer). `moved-deferred` is `moved` on deferred cameras.
+//! `stand-ins` is `draw` with a page budget of 0, so only the test mesh's root page loads: its coarsest meshlets must
+//! draw in place of the pages that didn't (streaming, job 9), or nothing shows this close.
 use beverly::gpu::GpuCaps;
 use bevy::pbr::experimental::meshlet::{
     MeshletMesh, MeshletMesh3d, MeshletPlugin, MeshletRasterHooks, MESHLET_DEFAULT_VERTEX_POSITION_QUANTIZATION_FACTOR,
@@ -323,9 +325,14 @@ fn main() -> AppExit {
             primary_window: Some(Window { title: "vg-render".into(), resolution: (800, 600).into(), ..default() }),
             ..default()
         }),
-        MeshletPlugin { cluster_buffer_slots: 1 << 16, supported: caps.virtual_geometry() && case != "unsupported", fallback },
+        MeshletPlugin {
+            cluster_buffer_slots: 1 << 16,
+            supported: caps.virtual_geometry() && case != "unsupported",
+            fallback,
+            page_budget: (case == "stand-ins").then_some(0),
+        },
     ))
-    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: case == "draw", check_half: case == "mask" || case == "deferred", check_shadow: case == "shadow", check_bins: case == "bins", settle: if case.starts_with("moved") || case == "deferred-lit" { 3 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![] });
+    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: case == "draw" || case == "stand-ins", check_half: case == "mask" || case == "deferred", check_shadow: case == "shadow", check_bins: case == "bins", settle: if case.starts_with("moved") || case == "deferred-lit" { 3 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![] });
     app.add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, HookTest>>::default());
     if matches!(case.as_str(), "tiling" | "colors" | "uv1" | "moved" | "deferred-lit" | "moved-deferred") {
         app.insert_resource(Comparing {
@@ -459,7 +466,8 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
             }
             if check_drawn {
                 let drawn = holes_inside(&rgb).is_some();
-                println!("drawn: {drawn}");
+                let background = *rgb.get_pixel(0, 0);
+                println!("drawn: {drawn} ({} pixels)", rgb.pixels().filter(|p| **p != background).count());
                 ok &= drawn;
             }
             if check_bins {
