@@ -222,6 +222,12 @@ struct MeshletInstanceRaster {
 @group(0) @binding(15) var<storage, read> meshlet_meshlet_residency: array<u32>;
 @if(MESHLET_CLUSTER_CULLING_PASS && !MESHLET_FIRST_CULLING_PASS)
 @group(0) @binding(13) var<storage, read> meshlet_meshlet_residency: array<u32>;
+// Tessera: the pages the BVH culling passes needed and didn't have: [count, first meshlet of each group...]
+// (`streaming.rs`). Last in the BVH culling layouts.
+@if(MESHLET_BVH_CULLING_PASS && MESHLET_FIRST_CULLING_PASS)
+@group(0) @binding(19) var<storage, read_write> meshlet_page_requests: array<atomic<u32>>;
+@if(MESHLET_BVH_CULLING_PASS && !MESHLET_FIRST_CULLING_PASS)
+@group(0) @binding(16) var<storage, read_write> meshlet_page_requests: array<atomic<u32>>;
 
 @if(MESHLET_VISIBILITY_BUFFER_RASTER_PASS) {
 @group(0) @binding(0) var<storage, read> meshlet_raster_clusters: array<InstancedOffset>; // Per cluster

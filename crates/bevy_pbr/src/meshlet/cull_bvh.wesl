@@ -6,6 +6,7 @@ import package::meshlet::bindings::{
     constants,
     meshlet_bvh_nodes,
     meshlet_meshlet_residency,
+    meshlet_page_requests,
     meshlet_bvh_cull_count_read,
     meshlet_bvh_cull_count_write,
     meshlet_bvh_cull_dispatch,
@@ -54,8 +55,15 @@ fn cull_bvh(@builtin(global_invocation_id) global_invocation_id: vec3<u32>) {
     let packed_child_count = (*bvh_node).child_counts[index];
     let child_count = extractBits(packed_child_count, bit_offset * 8u, 8u);
     var value = InstancedOffset(instance_id, child_offset);
-    // Tessera: a group whose page isn't loaded is skipped; the simpler meshlets made from it draw in its place
-    if child_count != 255u && (meshlet_meshlet_residency[child_offset] & 1u) == 0u { return; }
+    // Tessera: a group whose page isn't loaded is skipped (the simpler meshlets made from it draw in its place) and
+    // its page asked for
+    if child_count != 255u && (meshlet_meshlet_residency[child_offset] & 1u) == 0u {
+        let request = atomicAdd(&meshlet_page_requests[0], 1u) + 1u;
+        if request < arrayLength(&meshlet_page_requests) {
+            atomicStore(&meshlet_page_requests[request], child_offset);
+        }
+        return;
+    }
 
     // If we pass, try occlusion culling
     // If this node was occluded, push it's children to the second pass to check against this frame's HZB

@@ -85,9 +85,8 @@ impl MeshletMeshManager {
         assets: &mut Assets<MeshletMesh>,
     ) -> (u32, MeshletAabb, u32) {
         // If the MeshletMesh asset has not been uploaded to the GPU yet, queue it for uploading
-        // Tessera: the always-resident parts, then its pages, coarsest first, while they fit in the budget (the root
-        // pages always); a page's dependencies come before it, so stopping at the first that doesn't fit loads
-        // every page's stand-ins
+        // Tessera: the always-resident parts, then its pages: all of them without a budget, else only the root pages
+        // (the rest load when culling asks for them, `request_meshlet_pages`)
         if !self.meshlet_meshes.contains_key(&asset_id) {
             let mesh = assets.remove_untracked(asset_id).expect(
                 "MeshletMesh asset was already unloaded but is not registered with MeshletMeshManager",
@@ -109,25 +108,16 @@ impl MeshletMeshManager {
                 meshlet_cull_data,
                 meshlet_residency: 0..0,
             };
-            let budget = self.page_budget.unwrap_or(u64::MAX);
-            for page in 0..resident.pages.len() {
-                let bytes = streamed_bytes(&resident.mesh.pages[page]);
-                if page >= resident.mesh.root_pages as usize
-                    && self.loaded_page_bytes + bytes > budget
-                {
-                    break;
-                }
+            let first_pages = match self.page_budget {
+                None => resident.pages.len(),
+                Some(_) => resident.mesh.root_pages as usize,
+            };
+            for page in 0..first_pages {
                 self.load_page(&mut resident, page);
             }
-            let residency: Arc<[u32]> = (0..resident.mesh.meshlets.len())
-                .map(|m| {
-                    let (page, source) = resident.mesh.meshlet_page(m);
-                    let loaded = resident.pages[page as usize].is_some();
-                    let stands_in = source.is_some_and(|s| resident.pages[s as usize].is_none());
-                    loaded as u32 | (stands_in as u32) << 1
-                })
-                .collect();
-            resident.meshlet_residency = self.meshlet_residency.queue_write(residency, ());
+            resident.meshlet_residency = self
+                .meshlet_residency
+                .queue_write(residency_flags(&resident), ());
             // read with the meshlets' indices, so allocated in step with them (as the vertex attributes are)
             assert_eq!(
                 resident.meshlet_residency.start / 4,
@@ -203,6 +193,61 @@ impl MeshletMeshManager {
         self.loaded_page_bytes += streamed_bytes(&p);
     }
 
+    /// Tessera: loads the pages of the groups culling asked for (each named by its first meshlet's global index),
+    /// with the pages they depend on first, while they fit in the budget, and updates the meshlets' flags.
+    pub fn request_meshlet_pages(&mut self, meshlets: &[u32]) {
+        let mut wanted: HashMap<AssetId<MeshletMesh>, alloc::collections::BTreeSet<u32>> =
+            HashMap::default();
+        for &meshlet in meshlets {
+            let meshlet = meshlet as u64 * size_of::<Meshlet>() as u64;
+            if let Some((asset_id, resident)) = self
+                .meshlet_meshes
+                .iter()
+                .find(|(_, resident)| resident.meshlets.contains(&meshlet))
+            {
+                let local = (meshlet - resident.meshlets.start) / size_of::<Meshlet>() as u64;
+                let (page, _) = resident.mesh.meshlet_page(local as usize);
+                wanted.entry(*asset_id).or_default().insert(page);
+            }
+        }
+        for (asset_id, pages) in wanted {
+            let mut resident = self.meshlet_meshes.remove(&asset_id).unwrap();
+            let mut changed = false;
+            for page in pages {
+                if resident.pages[page as usize].is_none() {
+                    changed |= self.load_with_dependencies(&mut resident, page as usize);
+                }
+            }
+            if changed {
+                self.meshlet_residency.queue_write_at(
+                    residency_flags(&resident),
+                    (),
+                    resident.meshlet_residency.clone(),
+                );
+            }
+            self.meshlet_meshes.insert(asset_id, resident);
+        }
+    }
+
+    /// Tessera: loads a page after the pages it depends on, if they all fit in the budget; whether it is loaded.
+    fn load_with_dependencies(&mut self, resident: &mut ResidentMeshletMesh, page: usize) -> bool {
+        if resident.pages[page].is_some() {
+            return true;
+        }
+        let dependencies = resident.mesh.page_dependencies(&resident.mesh.pages[page]).to_vec();
+        for dependency in dependencies {
+            if !self.load_with_dependencies(resident, dependency as usize) {
+                return false;
+            }
+        }
+        let budget = self.page_budget.unwrap_or(u64::MAX);
+        if self.loaded_page_bytes + streamed_bytes(&resident.mesh.pages[page]) > budget {
+            return false;
+        }
+        self.load_page(resident, page);
+        true
+    }
+
     /// Tessera: the bytes of page data loaded now, over all meshes.
     pub fn loaded_page_bytes(&self) -> u64 {
         self.loaded_page_bytes
@@ -230,6 +275,19 @@ impl MeshletMeshManager {
                 .mark_slice_unused(resident.meshlet_residency);
         }
     }
+}
+
+/// Tessera: the meshlets' residency flags (see [`MeshletMeshManager::meshlet_residency`]) for a mesh's pages as they
+/// are loaded now.
+fn residency_flags(resident: &ResidentMeshletMesh) -> Arc<[u32]> {
+    (0..resident.mesh.meshlets.len())
+        .map(|m| {
+            let (page, source) = resident.mesh.meshlet_page(m);
+            let loaded = resident.pages[page as usize].is_some();
+            let stands_in = source.is_some_and(|s| resident.pages[s as usize].is_none());
+            loaded as u32 | (stands_in as u32) << 1
+        })
+        .collect()
 }
 
 /// Tessera: a page's bytes in the GPU buffers it loads into (positions, the four vertex attributes as uploaded, with

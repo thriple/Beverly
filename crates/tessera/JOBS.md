@@ -132,8 +132,12 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
         - 3b ✅ (2026-12-13) `MeshletPlugin::page_budget`: page data past it isn't loaded (root pages always
           are); a per-meshlet residency flag on the GPU; culling skips groups whose page isn't loaded and draws
           their stand-ins instead (`vg-render stand-ins`).
-     4. Feedback and the loader: culling records the pages it wanted and didn't have, the CPU reads them back a frame
-        later, loads them (dependencies first) and drops pages unused for longest when the pool is full.
+     4. Feedback and the loader, in two parts:
+        - 4a ✅ (2026-12-14) Culling records the pages it needed and didn't have; the CPU reads them back a frame
+          or two later and loads them, the pages they depend on first, while they fit in the budget. With a budget
+          a mesh starts from its root pages (`vg-render streaming`).
+        - 4b Dropping pages: track when each loaded page was last needed, and when the budget is full drop the
+          ones unused for longest (never a root page, nor one a loaded page depends on).
      5. Memory report against `cluster_buffer_slots`, a `vg-render` case that streams with a small pool (it must
         match the unstreamed picture once settled, and draw something coarser before), and `vg-bench` numbers.
 10. ⬜ **Mesh shaders.**
@@ -228,8 +232,8 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
     `ShaderMaterial` on virtual geometry draws every instance with one fragment shader until that is keyed per
     material too. That belongs with main's wiring of `shaders` onto split meshes.
 - **The page budget (job 9, 2026-12-13):** `MeshletPlugin` has a new field, `page_budget: Option<u64>` (bytes of
-  page data on the GPU; `None` for no limit). Main's wiring passes `None` until streaming is finished (job 9 part 4
-  loads the pages a view needs; until then a budget just keeps each mesh's coarsest pages). The budget's size, and
+  page data on the GPU; `None` for no limit). Main's wiring passes `None` until streaming is finished: since part 4a
+  a budget streams in the pages a view needs, but nothing is dropped until 4b, so a full budget stays full. The budget's size, and
   whether it shows in the editor, is for later: `budget-readout` and `quality-tiers` on main's roadmap.
 - **Known limit, camera viewports (job 6):** the meshlet passes size their depth targets to a camera's viewport but
   draw into the whole render target, so a camera with a `viewport` smaller than its target fails wgpu validation
@@ -251,6 +255,38 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
 Bevy's meshlet path: `vg-render` saves a lit, shadowed picture of the test mesh. Slowly, so it is a correctness check,
 not a speed one.
+
+### 2026-12-14 (Guam): job 9 part 4a, streaming in the pages a view needs 🔶
+- **Merge:** nothing new on main.
+- **Split:** part 4 is now 4a (this: asking for pages and loading them) and 4b (dropping the ones unused longest).
+- **What changed** (`crates/bevy_pbr/src/meshlet/`):
+  - `cull_bvh.wesl`: when a group is needed (in view, its simpler version not good enough) but its page isn't
+    loaded, it appends the group's first meshlet (global index) to `meshlet_page_requests` (a count, then up to
+    4,095 entries; more are dropped and come again next frame). It does this before the occlusion test, so groups
+    hidden behind others are asked for too (simpler; Nanite asks only for visible ones).
+  - New `streaming.rs` (Tessera's own): the request buffer and three readback buffers. Each frame's prepare clears
+    the count and picks a free readback buffer; each camera's raster node copies the list into it at its end (each
+    copy holds everything so far, so the last is complete); `Cleanup` maps it once the frame is submitted, and the
+    map callback copies the requests out. A later frame's prepare hands them to the mesh manager.
+  - `MeshletMeshManager::request_meshlet_pages`: finds each meshlet's mesh and page, loads the page after the
+    pages it depends on (stopping when the budget is full), then rewrites that mesh's residency flags.
+  - With a budget, a new mesh now starts from its root pages only (in 3b it filled the budget coarsest first);
+    without one, every page still loads at once and nothing is read back.
+- **API decisions (engine only):** requests name a group by its first meshlet's global index, so the GPU needs no
+  page table; the CPU finds the mesh by the meshlet buffer ranges. The readback follows Bevy's own `gpu_readback`
+  (map in `Cleanup`, copy out in the callback) but stays in the render world, where the mesh manager is.
+- **New `vg-render` case `streaming`:** `draw` with a 64 MiB budget, starting from the root page; once settled it
+  compares itself with `draw.png` beside its picture (when there is one). It matched exactly (0.0 per channel).
+  **Proof:** with the requests no longer recorded in `cull_bvh.wesl` (temporarily), `streaming` stayed at the root
+  page's stand-ins (234,982 pixels, as `stand-ins`) and failed, 5.87 per channel from `draw`. The file was put back
+  from a copy and compared identical.
+- **Checks:**
+  - `vg-render`: every case, full and `fallback`, all exit 0 with the same numbers as before; `streaming` (new)
+    0.0 from `draw` in both
+  - feature off: `cargo build` ✅, `cargo test` ✅ (128)
+  - `--features tessera`: `cargo build` ✅, `cargo test` ✅ (128)
+  - tessera crate tests ✅ (12); the fork's `raster_hooks` unit test ✅ (1)
+  - `tools/run-tests.sh` ✅ (all 31)
 
 ### 2026-12-13 (Guam): job 9 part 3b, the page budget and stand-ins 🔶
 - **Merge:** nothing new on main.

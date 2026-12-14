@@ -29,7 +29,9 @@
 //! lighting must light a meshlet mesh as it lights an ordinary one (it once didn't, when Bevy's own prepass happened to
 //! run after the meshlet one and cleared its G-buffer). `moved-deferred` is `moved` on deferred cameras.
 //! `stand-ins` is `draw` with a page budget of 0, so only the test mesh's root page loads: its coarsest meshlets must
-//! draw in place of the pages that didn't (streaming, job 9), or nothing shows this close.
+//! draw in place of the pages that didn't (streaming, job 9), or nothing shows this close. `streaming` is `draw` with
+//! a budget the whole mesh fits in: it starts from the root page and the pages the view asks for stream in, so once
+//! settled it must look like `draw`: it compares itself with `draw.png` beside its own picture, when there is one.
 use beverly::gpu::GpuCaps;
 use bevy::pbr::experimental::meshlet::{
     MeshletMesh, MeshletMesh3d, MeshletPlugin, MeshletRasterHooks, MESHLET_DEFAULT_VERTEX_POSITION_QUANTIZATION_FACTOR,
@@ -105,6 +107,8 @@ struct Shot {
     check_shadow: bool,
     /// `bins`: only the two inner halves drawn, each whole
     check_bins: bool,
+    /// `streaming`: the picture to look like (`draw.png` beside this one), when it exists
+    like: Option<PathBuf>,
     /// Frames before the screenshot: `SETTLE_FRAMES`, more for a lit comparison (`moved`: lit pipelines compile slowly
     /// on lavapipe)
     settle: u32,
@@ -296,6 +300,7 @@ fn checker_with_mips(size: u32, cell: u32) -> Image {
 
 fn main() -> AppExit {
     let path = PathBuf::from(std::env::args().nth(1).unwrap_or("test-output/tessera/test-mesh.png".into()));
+    let like = (std::env::args().nth(2).as_deref() == Some("streaming")).then(|| path.with_file_name("draw.png")).filter(|p| p.exists());
     let case = std::env::args().nth(2).unwrap_or_default();
     // a third argument `fallback` draws with Tessera's 32-bit fallback, on a device without 64-bit atomics,
     // `SHADER_INT64` or subgroups
@@ -329,10 +334,14 @@ fn main() -> AppExit {
             cluster_buffer_slots: 1 << 16,
             supported: caps.virtual_geometry() && case != "unsupported",
             fallback,
-            page_budget: (case == "stand-ins").then_some(0),
+            page_budget: match case.as_str() {
+                "stand-ins" => Some(0),
+                "streaming" => Some(64 << 20),
+                _ => None,
+            },
         },
     ))
-    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: case == "draw" || case == "stand-ins", check_half: case == "mask" || case == "deferred", check_shadow: case == "shadow", check_bins: case == "bins", settle: if case.starts_with("moved") || case == "deferred-lit" { 3 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![] });
+    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: matches!(case.as_str(), "draw" | "stand-ins" | "streaming"), check_half: case == "mask" || case == "deferred", check_shadow: case == "shadow", check_bins: case == "bins", like, settle: if case.starts_with("moved") || case == "deferred-lit" { 3 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![] });
     app.add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, HookTest>>::default());
     if matches!(case.as_str(), "tiling" | "colors" | "uv1" | "moved" | "deferred-lit" | "moved-deferred") {
         app.insert_resource(Comparing {
@@ -451,6 +460,7 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
     if shot.frame == shot.settle && shot.targets.is_empty() {
         let path = shot.path.clone();
         let (check_holes, check_drawn, check_half, check_shadow, check_bins) = (shot.check_holes, shot.check_drawn, shot.check_half, shot.check_shadow, shot.check_bins);
+        let like = shot.like.clone();
         commands.spawn(Screenshot::primary_window()).observe(move |ev: On<ScreenshotCaptured>, mut shot: ResMut<Shot>| {
             let Some(rgb) = ev.image.clone().try_into_dynamic().ok().map(|i| i.to_rgb8()) else {
                 println!("screenshot {}: failed", path.display());
@@ -463,6 +473,14 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
                 let holes = holes_inside(&rgb);
                 println!("grid holes: {holes:?}");
                 ok &= holes == Some(0);
+            }
+            if let Some(like) = &like {
+                let difference = image::open(like).ok().map(|i| i.to_rgb8()).filter(|i| i.dimensions() == rgb.dimensions()).map(|reference| {
+                    let total: u64 = reference.as_raw().iter().zip(rgb.as_raw()).map(|(a, b)| a.abs_diff(*b) as u64).sum();
+                    total as f32 / rgb.as_raw().len() as f32
+                });
+                println!("differs from {} by {difference:?} per channel (at most {TILING_MAX_DIFF})", like.display());
+                ok &= difference.is_some_and(|d| d <= TILING_MAX_DIFF);
             }
             if check_drawn {
                 let drawn = holes_inside(&rgb).is_some();

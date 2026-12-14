@@ -40,6 +40,7 @@ pub fn meshlet_visibility_buffer_raster(
         &MeshletViewResources,
     )>,
     resource_manager: Res<ResourceManager>,
+    page_requests: Res<super::streaming::MeshletPageRequests>,
     mut ctx: RenderContext,
 ) {
     let (
@@ -376,6 +377,17 @@ pub fn meshlet_visibility_buffer_raster(
             );
         ctx.command_encoder().pop_debug_group();
         time_span_shadow.end(ctx.command_encoder());
+    }
+
+    // Tessera: the pages culling asked for so far this frame, to read back (`streaming.rs`)
+    if let Some(readback) = page_requests.this_frame_buffer() {
+        ctx.command_encoder().copy_buffer_to_buffer(
+            &page_requests.requests,
+            0,
+            readback,
+            0,
+            readback.size(),
+        );
     }
 }
 

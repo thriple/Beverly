@@ -261,6 +261,8 @@ impl ResourceManager {
                         storage_buffer_read_only_sized(false, None),
                         // Tessera: per-meshlet page residency
                         storage_buffer_read_only_sized(false, None),
+                        // Tessera: page requests
+                        storage_buffer_sized(false, None),
                     ),
                 ),
             ),
@@ -287,6 +289,8 @@ impl ResourceManager {
                         storage_buffer_read_only_sized(false, None),
                         // Tessera: per-meshlet page residency
                         storage_buffer_read_only_sized(false, None),
+                        // Tessera: page requests
+                        storage_buffer_sized(false, None),
                     ),
                 ),
             ),
@@ -1081,6 +1085,7 @@ pub fn prepare_meshlet_view_bind_groups(
     meshlet_mesh_manager: Res<MeshletMeshManager>,
     mut resource_manager: ResMut<ResourceManager>,
     instance_manager: Res<InstanceManager>,
+    page_requests: Res<super::streaming::MeshletPageRequests>,
     views: Query<(Entity, &MeshletViewResources)>,
     view_uniforms: Res<ViewUniforms>,
     previous_view_uniforms: Res<PreviousViewUniforms>,
@@ -1246,6 +1251,7 @@ pub fn prepare_meshlet_view_bind_groups(
                 view_resources.second_bvh_cull_queue.as_entire_binding(),
                 instance_manager.instance_raster.binding().unwrap(),
                 meshlet_mesh_manager.meshlet_residency.binding(),
+                page_requests.requests.as_entire_binding(),
             )),
         );
 
@@ -1285,6 +1291,7 @@ pub fn prepare_meshlet_view_bind_groups(
                 view_resources.second_bvh_cull_queue.as_entire_binding(),
                 instance_manager.instance_raster.binding().unwrap(),
                 meshlet_mesh_manager.meshlet_residency.binding(),
+                page_requests.requests.as_entire_binding(),
             )),
         );
 
@@ -1319,6 +1326,7 @@ pub fn prepare_meshlet_view_bind_groups(
                 view_resources.meshlet_cull_queue.as_entire_binding(),
                 instance_manager.instance_raster.binding().unwrap(),
                 meshlet_mesh_manager.meshlet_residency.binding(),
+                page_requests.requests.as_entire_binding(),
             )),
         );
 
@@ -1353,6 +1361,7 @@ pub fn prepare_meshlet_view_bind_groups(
                 view_resources.meshlet_cull_queue.as_entire_binding(),
                 instance_manager.instance_raster.binding().unwrap(),
                 meshlet_mesh_manager.meshlet_residency.binding(),
+                page_requests.requests.as_entire_binding(),
             )),
         );
 
