@@ -13,6 +13,7 @@ mod pipelines;
 mod raster_hooks;
 mod resource_manager;
 mod streaming;
+pub use self::streaming::MeshletStreamingStats;
 mod visibility_buffer_raster_node;
 
 pub(crate) use self::{
@@ -137,8 +138,8 @@ pub struct MeshletPlugin {
     /// Tessera: how many bytes of page data (each page's vertex data and indices; see [`MeshletMesh::pages`]) may be
     /// on the GPU, or `None` for no limit (every page loads with its mesh). With a budget a mesh starts with its root
     /// pages, and the pages the views need stream in as culling asks for them (a frame or two later), while they
-    /// fit; until a page loads, the simpler meshlets made from it draw in its place. Pages aren't dropped yet, so a
-    /// full budget stays full (work in progress).
+    /// fit; until a page loads, the simpler meshlets made from it draw in its place. When the budget is full, the
+    /// pages unused for longest are dropped to make room. [`MeshletStreamingStats`] says what is loaded.
     pub page_budget: Option<u64>,
 }
 

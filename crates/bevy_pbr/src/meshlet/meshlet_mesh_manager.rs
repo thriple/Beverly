@@ -34,13 +34,24 @@ pub struct MeshletMeshManager {
     /// Tessera: per meshlet, in step with `meshlets`: bit 0, its page is loaded; bit 1, it stands in for a finer page
     /// that isn't loaded (so it draws even if its error shows)
     pub meshlet_residency: PersistentGpuBuffer<Arc<[u32]>>,
+    /// Tessera: per meshlet, in step with `meshlets`: the last frame the BVH culling passes needed the group it is the
+    /// first meshlet of (0: never), read back now and then to choose which pages to drop
+    pub meshlet_usage: PersistentGpuBuffer<Arc<[u32]>>,
     /// Tessera: each mesh on the GPU, by page
     meshlet_meshes: HashMap<AssetId<MeshletMesh>, ResidentMeshletMesh>,
     /// Tessera: [`super::MeshletPlugin::page_budget`]
     page_budget: Option<u64>,
     /// Tessera: the bytes of page data loaded now, over all meshes
     loaded_page_bytes: u64,
+    /// Tessera: the frame the streaming feedback is on (`streaming.rs`), for when pages were last used
+    frame: u32,
+    /// Tessera: pages dropped so far, over all meshes
+    dropped_pages: u64,
 }
+
+/// Tessera: a page used within this many frames is never dropped, so the pages a view needs don't push each other
+/// out (or come back the frame after they go).
+const RECENT_FRAMES: u32 = 30;
 
 /// Tessera: a [`MeshletMesh`] on the GPU. Its BVH, meshlets and cull data are always resident; its vertex data and
 /// indices are loaded page by page. Its data stays on the CPU too, to load pages from.
@@ -50,6 +61,9 @@ struct ResidentMeshletMesh {
     meshlets: Range<BufferAddress>,
     meshlet_cull_data: Range<BufferAddress>,
     meshlet_residency: Range<BufferAddress>,
+    meshlet_usage: Range<BufferAddress>,
+    /// Per page, the last frame culling needed one of its groups (or it was loaded)
+    last_used: Vec<u32>,
     /// Per page, where it is loaded (positions, normals, UVs, colours, second UVs, indices), or `None` while it
     /// isn't. A page's meshlets point into its slices only while it is loaded.
     pages: Vec<Option<[Range<BufferAddress>; 6]>>,
@@ -71,9 +85,12 @@ pub fn init_meshlet_mesh_manager(
         meshlets: PersistentGpuBuffer::new("meshlets", &render_device),
         meshlet_cull_data: PersistentGpuBuffer::new("meshlet_cull_data", &render_device),
         meshlet_residency: PersistentGpuBuffer::new("meshlet_meshlet_residency", &render_device),
+        meshlet_usage: PersistentGpuBuffer::new("meshlet_meshlet_usage", &render_device),
         meshlet_meshes: HashMap::default(),
         page_budget,
         loaded_page_bytes: 0,
+        frame: 0,
+        dropped_pages: 0,
     });
 }
 
@@ -102,6 +119,8 @@ impl MeshletMeshManager {
                 .queue_write(Arc::clone(&mesh.meshlet_cull_data), ());
             let mut resident = ResidentMeshletMesh {
                 pages: vec![None; mesh.pages.len()],
+                last_used: vec![0; mesh.pages.len()],
+                meshlet_usage: 0..0,
                 mesh,
                 bvh_nodes,
                 meshlets,
@@ -118,11 +137,16 @@ impl MeshletMeshManager {
             resident.meshlet_residency = self
                 .meshlet_residency
                 .queue_write(residency_flags(&resident), ());
+            resident.meshlet_usage = self.meshlet_usage.queue_write(
+                core::iter::repeat_n(0, resident.mesh.meshlets.len()).collect(),
+                (),
+            );
             // read with the meshlets' indices, so allocated in step with them (as the vertex attributes are)
-            assert_eq!(
-                resident.meshlet_residency.start / 4,
-                resident.meshlets.start / size_of::<Meshlet>() as u64,
-                "meshlet residency out of step with the meshlets"
+            let first_meshlet = resident.meshlets.start / size_of::<Meshlet>() as u64;
+            assert!(
+                resident.meshlet_residency.start / 4 == first_meshlet
+                    && resident.meshlet_usage.start / 4 == first_meshlet,
+                "meshlet residency or usage out of step with the meshlets"
             );
             self.meshlet_meshes.insert(asset_id, resident);
         }
@@ -190,6 +214,7 @@ impl MeshletMeshManager {
         );
 
         resident.pages[page] = Some([positions, normals, uvs, colors, uvs_b, indices]);
+        resident.last_used[page] = self.frame;
         self.loaded_page_bytes += streamed_bytes(&p);
     }
 
@@ -210,62 +235,163 @@ impl MeshletMeshManager {
                 wanted.entry(*asset_id).or_default().insert(page);
             }
         }
+        // meshes whose pages changed (loaded or dropped), to write their flags again
+        let mut changed = alloc::collections::BTreeSet::new();
         for (asset_id, pages) in wanted {
             let mut resident = self.meshlet_meshes.remove(&asset_id).unwrap();
-            let mut changed = false;
             for page in pages {
                 if resident.pages[page as usize].is_none() {
-                    changed |= self.load_with_dependencies(&mut resident, page as usize);
+                    changed.insert(asset_id);
+                    self.load_with_dependencies(&mut resident, page as usize, &mut changed);
                 }
-            }
-            if changed {
-                self.meshlet_residency.queue_write_at(
-                    residency_flags(&resident),
-                    (),
-                    resident.meshlet_residency.clone(),
-                );
             }
             self.meshlet_meshes.insert(asset_id, resident);
         }
+        for asset_id in changed {
+            let resident = &self.meshlet_meshes[&asset_id];
+            self.meshlet_residency.queue_write_at(
+                residency_flags(resident),
+                (),
+                resident.meshlet_residency.clone(),
+            );
+        }
     }
 
-    /// Tessera: loads a page after the pages it depends on, if they all fit in the budget; whether it is loaded.
-    fn load_with_dependencies(&mut self, resident: &mut ResidentMeshletMesh, page: usize) -> bool {
+    /// Tessera: whether pages stream (there is a page budget).
+    pub(crate) fn streams(&self) -> bool {
+        self.page_budget.is_some()
+    }
+
+    /// Tessera: the frame the feedback is on; the shaders get it with the page requests.
+    pub(crate) fn next_frame(&mut self) -> u32 {
+        self.frame += 1;
+        self.frame
+    }
+
+    /// Tessera: takes the usage read back from the GPU (per meshlet, global index: the last frame its group was
+    /// needed) as each page's last use.
+    pub(crate) fn note_meshlet_usage(&mut self, usage: &[u32]) {
+        for resident in self.meshlet_meshes.values_mut() {
+            let first = (resident.meshlets.start / size_of::<Meshlet>() as u64) as usize;
+            for (page, last_used) in resident.mesh.pages.iter().zip(&mut resident.last_used) {
+                let meshlets = first + page.first_meshlet as usize
+                    ..first + (page.first_meshlet + page.meshlet_count) as usize;
+                if let Some(used) = usage.get(meshlets).and_then(|u| u.iter().max()) {
+                    *last_used = (*last_used).max(*used);
+                }
+            }
+        }
+    }
+
+    /// Tessera: what streaming holds now (`MeshletStreamingStats`).
+    pub(crate) fn streaming_stats(&self) -> (u64, usize, u64) {
+        let pages = self
+            .meshlet_meshes
+            .values()
+            .map(|resident| resident.pages.iter().flatten().count())
+            .sum();
+        (self.loaded_page_bytes, pages, self.dropped_pages)
+    }
+
+    /// Tessera: loads a page after the pages it depends on, dropping pages unused for longest to make room; whether
+    /// it is loaded. `changed` collects the other meshes it dropped pages of.
+    fn load_with_dependencies(
+        &mut self,
+        resident: &mut ResidentMeshletMesh,
+        page: usize,
+        changed: &mut alloc::collections::BTreeSet<AssetId<MeshletMesh>>,
+    ) -> bool {
         if resident.pages[page].is_some() {
             return true;
         }
         let dependencies = resident.mesh.page_dependencies(&resident.mesh.pages[page]).to_vec();
-        for dependency in dependencies {
-            if !self.load_with_dependencies(resident, dependency as usize) {
+        for &dependency in &dependencies {
+            if !self.load_with_dependencies(resident, dependency as usize, changed) {
                 return false;
             }
         }
         let budget = self.page_budget.unwrap_or(u64::MAX);
-        if self.loaded_page_bytes + streamed_bytes(&resident.mesh.pages[page]) > budget {
-            return false;
+        let bytes = streamed_bytes(&resident.mesh.pages[page]);
+        while self.loaded_page_bytes + bytes > budget {
+            if !self.drop_least_used(resident, &dependencies, changed) {
+                return false;
+            }
         }
         self.load_page(resident, page);
         true
     }
 
-    /// Tessera: the bytes of page data loaded now, over all meshes.
-    pub fn loaded_page_bytes(&self) -> u64 {
-        self.loaded_page_bytes
+    /// Tessera: drops the loaded page unused for longest, of `resident` (the mesh being loaded into, out of the map)
+    /// or any other mesh, that may go: not a root page, not used within [`RECENT_FRAMES`], no loaded page depending
+    /// on it, and not one of `keep` (the pages of `resident` the page being loaded depends on). Whether one went.
+    fn drop_least_used(
+        &mut self,
+        resident: &mut ResidentMeshletMesh,
+        keep: &[u32],
+        changed: &mut alloc::collections::BTreeSet<AssetId<MeshletMesh>>,
+    ) -> bool {
+        let frame = self.frame;
+        // (last used, mesh: None for `resident`, page)
+        let mut oldest: Option<(u32, Option<AssetId<MeshletMesh>>, usize)> = None;
+        let mut consider = |mesh: &ResidentMeshletMesh, id: Option<AssetId<MeshletMesh>>, keep: &[u32]| {
+            for page in mesh.mesh.root_pages as usize..mesh.pages.len() {
+                let used = mesh.last_used[page];
+                if mesh.pages[page].is_none()
+                    || used + RECENT_FRAMES > frame
+                    || keep.contains(&(page as u32))
+                    || oldest.is_some_and(|(o, ..)| o <= used)
+                {
+                    continue;
+                }
+                let needed = mesh.mesh.pages.iter().enumerate().any(|(other, p)| {
+                    mesh.pages[other].is_some()
+                        && mesh.mesh.page_dependencies(p).contains(&(page as u32))
+                });
+                if !needed {
+                    oldest = Some((used, id, page));
+                }
+            }
+        };
+        consider(resident, None, keep);
+        for (id, mesh) in &self.meshlet_meshes {
+            consider(mesh, Some(*id), &[]);
+        }
+        let Some((_, id, page)) = oldest else {
+            return false;
+        };
+        match id {
+            None => self.unload_page(resident, page),
+            Some(id) => {
+                let mut other = self.meshlet_meshes.remove(&id).unwrap();
+                self.unload_page(&mut other, page);
+                self.meshlet_meshes.insert(id, other);
+                changed.insert(id);
+            }
+        }
+        self.dropped_pages += 1;
+        true
+    }
+
+    /// Tessera: frees a loaded page's slices (its meshlets keep pointing at them, but its flags say it isn't loaded,
+    /// so culling skips it).
+    fn unload_page(&mut self, resident: &mut ResidentMeshletMesh, page: usize) {
+        let Some([positions, normals, uvs, colors, uvs_b, indices]) = resident.pages[page].take()
+        else {
+            return;
+        };
+        self.loaded_page_bytes -= streamed_bytes(&resident.mesh.pages[page]);
+        self.vertex_positions.mark_slice_unused(positions);
+        self.vertex_normals.mark_slice_unused(normals);
+        self.vertex_uvs.mark_slice_unused(uvs);
+        self.vertex_colors.mark_slice_unused(colors);
+        self.vertex_uvs_b.mark_slice_unused(uvs_b);
+        self.indices.mark_slice_unused(indices);
     }
 
     pub fn remove(&mut self, asset_id: &AssetId<MeshletMesh>) {
-        if let Some(resident) = self.meshlet_meshes.remove(asset_id) {
-            for (page, slices) in resident.pages.into_iter().enumerate() {
-                let Some([positions, normals, uvs, colors, uvs_b, indices]) = slices else {
-                    continue;
-                };
-                self.loaded_page_bytes -= streamed_bytes(&resident.mesh.pages[page]);
-                self.vertex_positions.mark_slice_unused(positions);
-                self.vertex_normals.mark_slice_unused(normals);
-                self.vertex_uvs.mark_slice_unused(uvs);
-                self.vertex_colors.mark_slice_unused(colors);
-                self.vertex_uvs_b.mark_slice_unused(uvs_b);
-                self.indices.mark_slice_unused(indices);
+        if let Some(mut resident) = self.meshlet_meshes.remove(asset_id) {
+            for page in 0..resident.pages.len() {
+                self.unload_page(&mut resident, page);
             }
             self.bvh_nodes.mark_slice_unused(resident.bvh_nodes);
             self.meshlets.mark_slice_unused(resident.meshlets);
@@ -273,6 +399,7 @@ impl MeshletMeshManager {
                 .mark_slice_unused(resident.meshlet_cull_data);
             self.meshlet_residency
                 .mark_slice_unused(resident.meshlet_residency);
+            self.meshlet_usage.mark_slice_unused(resident.meshlet_usage);
         }
     }
 }
@@ -333,5 +460,8 @@ pub fn perform_pending_meshlet_mesh_writes(
         .perform_writes(&render_queue, &render_device);
     meshlet_mesh_manager
         .meshlet_residency
+        .perform_writes(&render_queue, &render_device);
+    meshlet_mesh_manager
+        .meshlet_usage
         .perform_writes(&render_queue, &render_device);
 }

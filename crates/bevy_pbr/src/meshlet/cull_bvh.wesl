@@ -7,6 +7,7 @@ import package::meshlet::bindings::{
     meshlet_bvh_nodes,
     meshlet_meshlet_residency,
     meshlet_page_requests,
+    meshlet_meshlet_usage,
     meshlet_bvh_cull_count_read,
     meshlet_bvh_cull_count_write,
     meshlet_bvh_cull_dispatch,
@@ -56,13 +57,16 @@ fn cull_bvh(@builtin(global_invocation_id) global_invocation_id: vec3<u32>) {
     let child_count = extractBits(packed_child_count, bit_offset * 8u, 8u);
     var value = InstancedOffset(instance_id, child_offset);
     // Tessera: a group whose page isn't loaded is skipped (the simpler meshlets made from it draw in its place) and
-    // its page asked for
-    if child_count != 255u && (meshlet_meshlet_residency[child_offset] & 1u) == 0u {
-        let request = atomicAdd(&meshlet_page_requests[0], 1u) + 1u;
-        if request < arrayLength(&meshlet_page_requests) {
-            atomicStore(&meshlet_page_requests[request], child_offset);
+    // its page asked for; a loaded one is marked used this frame
+    if child_count != 255u {
+        if (meshlet_meshlet_residency[child_offset] & 1u) == 0u {
+            let request = atomicAdd(&meshlet_page_requests[0], 1u) + 2u;
+            if request < arrayLength(&meshlet_page_requests) {
+                atomicStore(&meshlet_page_requests[request], child_offset);
+            }
+            return;
         }
-        return;
+        meshlet_meshlet_usage[child_offset] = atomicLoad(&meshlet_page_requests[1]);
     }
 
     // If we pass, try occlusion culling

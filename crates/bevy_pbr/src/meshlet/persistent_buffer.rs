@@ -102,6 +102,11 @@ impl<T: PersistentGpuBufferable> PersistentGpuBuffer<T> {
         self.buffer.as_entire_binding()
     }
 
+    /// Tessera: the GPU buffer as it is now (it's replaced when it grows).
+    pub fn buffer(&self) -> &Buffer {
+        &self.buffer
+    }
+
     /// Tessera: which GPU buffer this is now (it's replaced when it grows).
     pub fn buffer_id(&self) -> bevy_render::render_resource::BufferId {
         self.buffer.id()

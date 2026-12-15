@@ -41,6 +41,7 @@ pub fn meshlet_visibility_buffer_raster(
     )>,
     resource_manager: Res<ResourceManager>,
     page_requests: Res<super::streaming::MeshletPageRequests>,
+    meshlet_mesh_manager: Res<super::meshlet_mesh_manager::MeshletMeshManager>,
     mut ctx: RenderContext,
 ) {
     let (
@@ -387,6 +388,16 @@ pub fn meshlet_visibility_buffer_raster(
             readback,
             0,
             readback.size(),
+        );
+    }
+    if let Some(readback) = page_requests.usage_buffer() {
+        let usage = meshlet_mesh_manager.meshlet_usage.buffer();
+        ctx.command_encoder().copy_buffer_to_buffer(
+            usage,
+            0,
+            readback,
+            0,
+            usage.size().min(readback.size()),
         );
     }
 }

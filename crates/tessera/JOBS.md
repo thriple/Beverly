@@ -136,8 +136,9 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
         - 4a ✅ (2026-12-14) Culling records the pages it needed and didn't have; the CPU reads them back a frame
           or two later and loads them, the pages they depend on first, while they fit in the budget. With a budget
           a mesh starts from its root pages (`vg-render streaming`).
-        - 4b Dropping pages: track when each loaded page was last needed, and when the budget is full drop the
-          ones unused for longest (never a root page, nor one a loaded page depends on).
+        - 4b ✅ (2026-12-15) Dropping pages: culling stamps when each loaded group was last needed, read back every
+          8 frames; when a page doesn't fit, the pages unused for longest are dropped (never a root page, one used
+          in the last 30 frames, or one a loaded page depends on) (`vg-render evict`). Job 9 part 4 done.
      5. Memory report against `cluster_buffer_slots`, a `vg-render` case that streams with a small pool (it must
         match the unstreamed picture once settled, and draw something coarser before), and `vg-bench` numbers.
 10. ⬜ **Mesh shaders.**
@@ -232,8 +233,9 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
     `ShaderMaterial` on virtual geometry draws every instance with one fragment shader until that is keyed per
     material too. That belongs with main's wiring of `shaders` onto split meshes.
 - **The page budget (job 9, 2026-12-13):** `MeshletPlugin` has a new field, `page_budget: Option<u64>` (bytes of
-  page data on the GPU; `None` for no limit). Main's wiring passes `None` until streaming is finished: since part 4a
-  a budget streams in the pages a view needs, but nothing is dropped until 4b, so a full budget stays full. The budget's size, and
+  page data on the GPU; `None` for no limit). With a budget, the pages a view needs stream in and the ones unused
+  for longest are dropped (parts 4a and 4b). Main's wiring can keep `None` until part 5's memory report;
+  `MeshletStreamingStats` (a render-world resource) says what is loaded. The budget's size, and
   whether it shows in the editor, is for later: `budget-readout` and `quality-tiers` on main's roadmap.
 - **Known limit, camera viewports (job 6):** the meshlet passes size their depth targets to a camera's viewport but
   draw into the whole render target, so a camera with a `viewport` smaller than its target fails wgpu validation
@@ -255,6 +257,34 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
 Bevy's meshlet path: `vg-render` saves a lit, shadowed picture of the test mesh. Slowly, so it is a correctness check,
 not a speed one.
+
+### 2026-12-15 (Guam): job 9 part 4b, dropping the pages unused for longest 🔶
+- **Merge:** nothing new on main.
+- **What changed** (`crates/bevy_pbr/src/meshlet/`):
+  - The request list's header is now `[count, frame]`: prepare writes the frame number with the empty count.
+    `cull_bvh.wesl` stamps it on the first meshlet of each loaded group it needs, in `meshlet_usage` (a new buffer
+    in step with the meshlets, bound last in the BVH culling passes; frame numbers, so it never needs clearing).
+  - `streaming.rs`: while there is a budget, every 8 frames (`USAGE_EVERY`) the raster node also copies the usage
+    buffer into a readback buffer (as big as the usage buffer is then). The manager takes it before the requests
+    (`note_meshlet_usage`: each page's last use is the latest stamp among its meshlets).
+  - `MeshletMeshManager`: when a requested page doesn't fit, `drop_least_used` drops, from any mesh, the loaded
+    page unused for longest that may go: not a root page, not used in the last 30 frames (`RECENT_FRAMES`, so the
+    pages a view needs don't push each other out), no loaded page depending on it, and not one the page being
+    loaded depends on. Repeats until it fits; if nothing may go, the page waits. Every mesh it changed gets its
+    flags written again. A page loaded counts as used then.
+  - `MeshletStreamingStats` (new, exported, a render-world resource): bytes and pages loaded, pages dropped so far.
+- **API decisions (engine only):** the recency is a frame stamp per group rather than a per-frame bit, so nothing
+  has to be cleared between views or frames. 30 frames and every 8 frames are constants, not settings.
+- **Numbers** (lavapipe, the 1.31 M-triangle test mesh, `vg-render`'s camera): all of it is 51.6 MiB of page data
+  as uploaded (281 pages); the `draw` view needs 6.37 MiB (35 pages), both sides of the mesh 6.91 MiB.
+- **New `vg-render` case `evict`:** the budget is 6,900,000 bytes, enough for one side at full detail but not both.
+  The mesh starts turned away and turns to face the camera at frame 100; it must then look like `draw` (it did,
+  0.0 per channel), have dropped pages (2) and stay within the budget (6,881,952 bytes).
+  Proof: with `drop_least_used` turned off the case fails: no page dropped, the facing side only partly loaded
+  (6,875,244 bytes in 36 pages) and still showing coarser groups (0.64 per channel from `draw`, against 0.0).
+- **Checks:** every `vg-render` case passes, full and fallback (including `streaming` and `evict`); the editor
+  builds and tests pass with `tessera` off and on (128 each); the tessera crate's tests (12) and the fork's unit
+  test (1) pass; `tools/run-tests.sh` passes (31).
 
 ### 2026-12-14 (Guam): job 9 part 4a, streaming in the pages a view needs 🔶
 - **Merge:** nothing new on main.

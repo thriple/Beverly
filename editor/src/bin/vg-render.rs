@@ -32,9 +32,13 @@
 //! draw in place of the pages that didn't (streaming, job 9), or nothing shows this close. `streaming` is `draw` with
 //! a budget the whole mesh fits in: it starts from the root page and the pages the view asks for stream in, so once
 //! settled it must look like `draw`: it compares itself with `draw.png` beside its own picture, when there is one.
+//! `evict` is `streaming` with a budget of `EVICT_BUDGET`, enough for one side of the test mesh at full detail but not
+//! both: the mesh starts turned away and turns back at frame `EVICT_TURN`, so it can only look like `draw` if pages
+//! of the far side were dropped to make room (and it fails if none were, or the budget was overrun).
 use beverly::gpu::GpuCaps;
 use bevy::pbr::experimental::meshlet::{
-    MeshletMesh, MeshletMesh3d, MeshletPlugin, MeshletRasterHooks, MESHLET_DEFAULT_VERTEX_POSITION_QUANTIZATION_FACTOR,
+    MeshletMesh, MeshletMesh3d, MeshletPlugin, MeshletRasterHooks, MeshletStreamingStats,
+    MESHLET_DEFAULT_VERTEX_POSITION_QUANTIZATION_FACTOR,
     MESHLET_RASTER_IMPORTS, MESHLET_RASTER_STAGE,
 };
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -42,7 +46,17 @@ use bevy::render::render_resource::AsBindGroup;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+/// `evict`: the page budget (bytes; the `draw` view needs 6,681,720, both sides of the mesh 7,249,688) and the frame
+/// the mesh turns back to face the camera
+const EVICT_BUDGET: u64 = 6_900_000;
+const EVICT_TURN: u32 = 100;
+
+/// The render world's streaming numbers, copied out each frame for the checks.
+#[derive(Resource, Clone, Default)]
+struct StreamStats(Arc<Mutex<MeshletStreamingStats>>);
 
 /// Frames drawn before the screenshot: the pipelines compile in the background first (on lavapipe 30 frames
 /// were still black), and the culling needs last frame's depth.
@@ -300,8 +314,9 @@ fn checker_with_mips(size: u32, cell: u32) -> Image {
 
 fn main() -> AppExit {
     let path = PathBuf::from(std::env::args().nth(1).unwrap_or("test-output/tessera/test-mesh.png".into()));
-    let like = (std::env::args().nth(2).as_deref() == Some("streaming")).then(|| path.with_file_name("draw.png")).filter(|p| p.exists());
+    let like = matches!(std::env::args().nth(2).as_deref(), Some("streaming" | "evict")).then(|| path.with_file_name("draw.png")).filter(|p| p.exists());
     let case = std::env::args().nth(2).unwrap_or_default();
+    let evict = case == "evict";
     // a third argument `fallback` draws with Tessera's 32-bit fallback, on a device without 64-bit atomics,
     // `SHADER_INT64` or subgroups
     let fallback = std::env::args().nth(3).as_deref() == Some("fallback");
@@ -337,11 +352,12 @@ fn main() -> AppExit {
             page_budget: match case.as_str() {
                 "stand-ins" => Some(0),
                 "streaming" => Some(64 << 20),
+                "evict" => Some(EVICT_BUDGET),
                 _ => None,
             },
         },
     ))
-    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: matches!(case.as_str(), "draw" | "stand-ins" | "streaming"), check_half: case == "mask" || case == "deferred", check_shadow: case == "shadow", check_bins: case == "bins", like, settle: if case.starts_with("moved") || case == "deferred-lit" { 3 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![] });
+    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: matches!(case.as_str(), "draw" | "stand-ins" | "streaming" | "evict"), check_half: case == "mask" || case == "deferred", check_shadow: case == "shadow", check_bins: case == "bins", like, settle: if case.starts_with("moved") || case == "deferred-lit" { 3 * SETTLE_FRAMES } else if case == "evict" { 2 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![] });
     app.add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, HookTest>>::default());
     if matches!(case.as_str(), "tiling" | "colors" | "uv1" | "moved" | "deferred-lit" | "moved-deferred") {
         app.insert_resource(Comparing {
@@ -429,12 +445,35 @@ fn main() -> AppExit {
             ));
         });
     }
-    app.add_systems(Update, shoot)
+    // streaming's numbers, from the render world
+    let stats = StreamStats::default();
+    app.insert_resource(stats.clone());
+    app.sub_app_mut(bevy::render::RenderApp).insert_resource(stats).add_systems(
+        bevy::render::Render,
+        (|from: Option<Res<MeshletStreamingStats>>, to: Res<StreamStats>| {
+            if let Some(from) = from {
+                *to.0.lock().unwrap() = *from;
+            }
+        })
+        .in_set(bevy::render::RenderSystems::Cleanup),
+    );
+    if evict {
+        // turned away until EVICT_TURN, then facing the camera as in `draw`
+        app.add_systems(Update, |shot: Res<Shot>, mut meshes: Query<&mut Transform, With<MeshletMesh3d>>| {
+            let rotation = if shot.frame < EVICT_TURN { Quat::from_rotation_y(std::f32::consts::PI) } else { Quat::IDENTITY };
+            for mut transform in &mut meshes {
+                transform.rotation = rotation;
+            }
+        });
+    }
+    app.add_systems(Update, move |shot: ResMut<Shot>, commands: Commands, exit: MessageWriter<AppExit>, stats: Res<StreamStats>| {
+        shoot(shot, commands, exit, stats, evict)
+    })
     .run()
 }
 
 /// Takes the screenshot once the view has settled, then exits once it's saved.
-fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter<AppExit>) {
+fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter<AppExit>, stats: Res<StreamStats>, evict: bool) {
     shot.frame += 1;
     if shot.frame == shot.settle && !shot.targets.is_empty() {
         for (i, target) in shot.targets.clone().into_iter().enumerate() {
@@ -461,6 +500,7 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
         let path = shot.path.clone();
         let (check_holes, check_drawn, check_half, check_shadow, check_bins) = (shot.check_holes, shot.check_drawn, shot.check_half, shot.check_shadow, shot.check_bins);
         let like = shot.like.clone();
+        let stats = stats.0.clone();
         commands.spawn(Screenshot::primary_window()).observe(move |ev: On<ScreenshotCaptured>, mut shot: ResMut<Shot>| {
             let Some(rgb) = ev.image.clone().try_into_dynamic().ok().map(|i| i.to_rgb8()) else {
                 println!("screenshot {}: failed", path.display());
@@ -487,6 +527,17 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
                 let background = *rgb.get_pixel(0, 0);
                 println!("drawn: {drawn} ({} pixels)", rgb.pixels().filter(|p| **p != background).count());
                 ok &= drawn;
+                let stats = *stats.lock().unwrap();
+                println!(
+                    "streaming: {} bytes ({:.2} MiB) in {} pages, {} dropped",
+                    stats.loaded_page_bytes,
+                    stats.loaded_page_bytes as f64 / 1048576.0,
+                    stats.loaded_pages,
+                    stats.dropped_pages
+                );
+                if evict {
+                    ok &= stats.dropped_pages > 0 && stats.loaded_page_bytes <= EVICT_BUDGET;
+                }
             }
             if check_bins {
                 let (outside, left, right) = bins_cut(&rgb);

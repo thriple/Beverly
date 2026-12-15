@@ -263,6 +263,8 @@ impl ResourceManager {
                         storage_buffer_read_only_sized(false, None),
                         // Tessera: page requests
                         storage_buffer_sized(false, None),
+                        // Tessera: per-meshlet use
+                        storage_buffer_sized(false, None),
                     ),
                 ),
             ),
@@ -290,6 +292,8 @@ impl ResourceManager {
                         // Tessera: per-meshlet page residency
                         storage_buffer_read_only_sized(false, None),
                         // Tessera: page requests
+                        storage_buffer_sized(false, None),
+                        // Tessera: per-meshlet use
                         storage_buffer_sized(false, None),
                     ),
                 ),
@@ -1122,6 +1126,7 @@ pub fn prepare_meshlet_view_bind_groups(
             meshlet_mesh_manager.vertex_colors.buffer_id(),
             meshlet_mesh_manager.vertex_uvs_b.buffer_id(),
             meshlet_mesh_manager.meshlet_residency.buffer_id(),
+            meshlet_mesh_manager.meshlet_usage.buffer_id(),
         ]
         .map(|id| BindKey::Buffer(Some(id))),
     );
@@ -1252,6 +1257,7 @@ pub fn prepare_meshlet_view_bind_groups(
                 instance_manager.instance_raster.binding().unwrap(),
                 meshlet_mesh_manager.meshlet_residency.binding(),
                 page_requests.requests.as_entire_binding(),
+                meshlet_mesh_manager.meshlet_usage.binding(),
             )),
         );
 
@@ -1292,6 +1298,7 @@ pub fn prepare_meshlet_view_bind_groups(
                 instance_manager.instance_raster.binding().unwrap(),
                 meshlet_mesh_manager.meshlet_residency.binding(),
                 page_requests.requests.as_entire_binding(),
+                meshlet_mesh_manager.meshlet_usage.binding(),
             )),
         );
 
@@ -1327,6 +1334,7 @@ pub fn prepare_meshlet_view_bind_groups(
                 instance_manager.instance_raster.binding().unwrap(),
                 meshlet_mesh_manager.meshlet_residency.binding(),
                 page_requests.requests.as_entire_binding(),
+                meshlet_mesh_manager.meshlet_usage.binding(),
             )),
         );
 
@@ -1362,6 +1370,7 @@ pub fn prepare_meshlet_view_bind_groups(
                 instance_manager.instance_raster.binding().unwrap(),
                 meshlet_mesh_manager.meshlet_residency.binding(),
                 page_requests.requests.as_entire_binding(),
+                meshlet_mesh_manager.meshlet_usage.binding(),
             )),
         );
 
