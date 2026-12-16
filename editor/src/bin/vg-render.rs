@@ -34,7 +34,8 @@
 //! settled it must look like `draw`: it compares itself with `draw.png` beside its own picture, when there is one.
 //! `evict` is `streaming` with a budget of `EVICT_BUDGET`, enough for one side of the test mesh at full detail but not
 //! both: the mesh starts turned away and turns back at frame `EVICT_TURN`, so it can only look like `draw` if pages
-//! of the far side were dropped to make room (and it fails if none were, or the budget was overrun).
+//! of the far side were dropped to make room (and it fails if none were, or the budget was overrun). Its shots in the
+//! frames after the turn must show the near side coarser first, while its pages stream in.
 use beverly::gpu::GpuCaps;
 use bevy::pbr::experimental::meshlet::{
     MeshletMesh, MeshletMesh3d, MeshletPlugin, MeshletRasterHooks, MeshletStreamingStats,
@@ -53,6 +54,12 @@ use std::time::Instant;
 /// the mesh turns back to face the camera
 const EVICT_BUDGET: u64 = 6_900_000;
 const EVICT_TURN: u32 = 100;
+/// `evict`: the frames after the turn shot to see the side now facing the camera stream in (every `EARLY_EVERY`
+/// frames, `EARLY_SHOTS` of them); at least one must differ from `draw` by more than `EARLY_MIN_DIFF` per channel,
+/// drawn coarser while its pages load.
+const EARLY_EVERY: u32 = 2;
+const EARLY_SHOTS: u32 = 15;
+const EARLY_MIN_DIFF: f32 = 0.1;
 
 /// The render world's streaming numbers, copied out each frame for the checks.
 #[derive(Resource, Clone, Default)]
@@ -129,6 +136,8 @@ struct Shot {
     /// `tiling`: the two cameras' images (meshlet, ordinary mesh), captured and compared instead of the window
     targets: Vec<Handle<Image>>,
     captured: Vec<Option<image::RgbImage>>,
+    /// `evict`: per shot after the turn, its frame and how far it differs from `draw`
+    early: Vec<(u32, f32)>,
 }
 
 /// `tiling`: the largest mean difference, per colour channel in 0..255, between the meshlet half and the ordinary
@@ -357,7 +366,7 @@ fn main() -> AppExit {
             },
         },
     ))
-    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: matches!(case.as_str(), "draw" | "stand-ins" | "streaming" | "evict"), check_half: case == "mask" || case == "deferred", check_shadow: case == "shadow", check_bins: case == "bins", like, settle: if case.starts_with("moved") || case == "deferred-lit" { 3 * SETTLE_FRAMES } else if case == "evict" { 2 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![] });
+    .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: matches!(case.as_str(), "draw" | "stand-ins" | "streaming" | "evict"), check_half: case == "mask" || case == "deferred", check_shadow: case == "shadow", check_bins: case == "bins", like, settle: if case.starts_with("moved") || case == "deferred-lit" { 3 * SETTLE_FRAMES } else if case == "evict" { 2 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![], early: vec![] });
     app.add_plugins(MaterialPlugin::<ExtendedMaterial<StandardMaterial, HookTest>>::default());
     if matches!(case.as_str(), "tiling" | "colors" | "uv1" | "moved" | "deferred-lit" | "moved-deferred") {
         app.insert_resource(Comparing {
@@ -496,6 +505,17 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
         ok &= difference <= TILING_MAX_DIFF;
         shot.saved = Some(ok);
     }
+    // evict: the side now facing the camera streaming in, against `draw`
+    if evict && shot.frame > EVICT_TURN && (shot.frame - EVICT_TURN).is_multiple_of(EARLY_EVERY) && shot.frame <= EVICT_TURN + EARLY_EVERY * EARLY_SHOTS {
+        if let Some(like) = shot.like.clone() {
+            let frame = shot.frame;
+            commands.spawn(Screenshot::primary_window()).observe(move |ev: On<ScreenshotCaptured>, mut shot: ResMut<Shot>| {
+                if let Some(difference) = ev.image.clone().try_into_dynamic().ok().and_then(|i| difference(&like, &i.to_rgb8())) {
+                    shot.early.push((frame, difference));
+                }
+            });
+        }
+    }
     if shot.frame == shot.settle && shot.targets.is_empty() {
         let path = shot.path.clone();
         let (check_holes, check_drawn, check_half, check_shadow, check_bins) = (shot.check_holes, shot.check_drawn, shot.check_half, shot.check_shadow, shot.check_bins);
@@ -515,12 +535,15 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
                 ok &= holes == Some(0);
             }
             if let Some(like) = &like {
-                let difference = image::open(like).ok().map(|i| i.to_rgb8()).filter(|i| i.dimensions() == rgb.dimensions()).map(|reference| {
-                    let total: u64 = reference.as_raw().iter().zip(rgb.as_raw()).map(|(a, b)| a.abs_diff(*b) as u64).sum();
-                    total as f32 / rgb.as_raw().len() as f32
-                });
+                let difference = difference(like, &rgb);
                 println!("differs from {} by {difference:?} per channel (at most {TILING_MAX_DIFF})", like.display());
                 ok &= difference.is_some_and(|d| d <= TILING_MAX_DIFF);
+                if evict {
+                    let early: Vec<String> = shot.early.iter().map(|(frame, d)| format!("{frame}: {d:.2}")).collect();
+                    let coarser = shot.early.iter().map(|e| e.1).fold(0.0, f32::max);
+                    println!("after the turn, frame: difference from draw: {} (one above {EARLY_MIN_DIFF} expected)", early.join(", "));
+                    ok &= coarser > EARLY_MIN_DIFF;
+                }
             }
             if check_drawn {
                 let drawn = holes_inside(&rgb).is_some();
@@ -529,11 +552,13 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
                 ok &= drawn;
                 let stats = *stats.lock().unwrap();
                 println!(
-                    "streaming: {} bytes ({:.2} MiB) in {} pages, {} dropped",
+                    "streaming: {} bytes ({:.2} MiB) in {} pages, {} dropped; always resident: {} bytes of meshes, {} of cluster slots",
                     stats.loaded_page_bytes,
                     stats.loaded_page_bytes as f64 / 1048576.0,
                     stats.loaded_pages,
-                    stats.dropped_pages
+                    stats.dropped_pages,
+                    stats.resident_bytes,
+                    stats.cluster_slot_bytes
                 );
                 if evict {
                     ok &= stats.dropped_pages > 0 && stats.loaded_page_bytes <= EVICT_BUDGET;
@@ -563,6 +588,16 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
         None if shot.frame > shot.settle + 120 => _ = exit.write(AppExit::from_code(1)),
         None => {}
     }
+}
+
+/// The mean absolute difference, per colour channel, from the picture at `like` (None if it can't be read or isn't
+/// the same size).
+fn difference(like: &std::path::Path, rgb: &image::RgbImage) -> Option<f32> {
+    let reference = image::open(like).ok()?.to_rgb8();
+    (reference.dimensions() == rgb.dimensions()).then(|| {
+        let total: u64 = reference.as_raw().iter().zip(rgb.as_raw()).map(|(a, b)| a.abs_diff(*b) as u64).sum();
+        total as f32 / rgb.as_raw().len() as f32
+    })
 }
 
 /// Background-coloured pixels inside the bounding box of everything else, 2 pixels in from its border; None when

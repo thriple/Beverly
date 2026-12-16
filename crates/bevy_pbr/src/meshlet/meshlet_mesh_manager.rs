@@ -283,14 +283,31 @@ impl MeshletMeshManager {
         }
     }
 
-    /// Tessera: what streaming holds now (`MeshletStreamingStats`).
-    pub(crate) fn streaming_stats(&self) -> (u64, usize, u64) {
+    /// Tessera: what streaming holds now (`MeshletStreamingStats`): the bytes of page data loaded, the pages loaded,
+    /// the pages dropped so far, and the bytes always resident (BVH, meshlets, cull data, residency and use).
+    pub(crate) fn streaming_stats(&self) -> (u64, usize, u64, u64) {
         let pages = self
             .meshlet_meshes
             .values()
             .map(|resident| resident.pages.iter().flatten().count())
             .sum();
-        (self.loaded_page_bytes, pages, self.dropped_pages)
+        let resident_bytes = self
+            .meshlet_meshes
+            .values()
+            .map(|resident| {
+                [
+                    &resident.bvh_nodes,
+                    &resident.meshlets,
+                    &resident.meshlet_cull_data,
+                    &resident.meshlet_residency,
+                    &resident.meshlet_usage,
+                ]
+                .into_iter()
+                .map(|range| range.end - range.start)
+                .sum::<u64>()
+            })
+            .sum();
+        (self.loaded_page_bytes, pages, self.dropped_pages, resident_bytes)
     }
 
     /// Tessera: loads a page after the pages it depends on, dropping pages unused for longest to make room; whether

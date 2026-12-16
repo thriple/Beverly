@@ -95,6 +95,22 @@ pub struct ResourceManager {
 }
 
 impl ResourceManager {
+    /// Tessera: the bytes of the buffers sized by [`super::MeshletPlugin::cluster_buffer_slots`] (the cull queues and
+    /// the raster hooks' cluster lists), for [`super::MeshletStreamingStats`].
+    pub(crate) fn cluster_slot_bytes(&self) -> u64 {
+        [
+            &self.visibility_buffer_raster_clusters,
+            &self.bvh_traversal_queues[0],
+            &self.bvh_traversal_queues[1],
+            &self.cluster_cull_candidate_queue,
+            &self.hook_software_clusters,
+            &self.hook_raster_clusters,
+        ]
+        .into_iter()
+        .map(|buffer| buffer.size())
+        .sum()
+    }
+
     pub fn new(cluster_buffer_slots: u32, render_device: &RenderDevice, fallback: bool) -> Self {
         // Tessera: the main view's picture is R32Uint ids in the 32-bit fallback
         let bins = (super::raster_hooks::MAX_RASTER_BINS + 1) as u64;

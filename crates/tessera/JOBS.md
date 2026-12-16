@@ -113,7 +113,7 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
       the deferred prepass copied the view depth for lighting before the meshlet raster wrote it, or cleared the
       meshlet G-buffer. Fixed by ordering them (`meshlet/mod.rs`); checked by `vg-render deferred-lit` and
       `moved-deferred`.
-9. 🔶 **Streaming** (several runs):
+9. ✅ **Streaming** (several runs; done 2026-12-16):
    - Clusters packed into pages by DAG group.
    - The GPU records which groups it wanted but didn't have; the CPU loads those pages and drops pages that weren't used recently.
    - Report memory use against `cluster_buffer_slots`.
@@ -139,8 +139,9 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
         - 4b ✅ (2026-12-15) Dropping pages: culling stamps when each loaded group was last needed, read back every
           8 frames; when a page doesn't fit, the pages unused for longest are dropped (never a root page, one used
           in the last 30 frames, or one a loaded page depends on) (`vg-render evict`). Job 9 part 4 done.
-     5. Memory report against `cluster_buffer_slots`, a `vg-render` case that streams with a small pool (it must
-        match the unstreamed picture once settled, and draw something coarser before), and `vg-bench` numbers.
+     5. ✅ (2026-12-16) Memory report against `cluster_buffer_slots` (`MeshletStreamingStats`: page data, the
+        meshes' always-resident data, the cluster-slot buffers), `vg-render evict` also checks the view is drawn
+        coarser first while its pages stream in, and `vg-bench COUNT BUDGET` numbers.
 10. ⬜ **Mesh shaders.**
     - Find out what wgpu 30 offers (`EXPERIMENTAL_MESH_SHADER` or the current name) on Vulkan and DX12, and write it up.
     - If usable, add a mesh-shader hardware raster path chosen by `GpuCaps`; otherwise ⏸ with the findings.
@@ -234,8 +235,9 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
     material too. That belongs with main's wiring of `shaders` onto split meshes.
 - **The page budget (job 9, 2026-12-13):** `MeshletPlugin` has a new field, `page_budget: Option<u64>` (bytes of
   page data on the GPU; `None` for no limit). With a budget, the pages a view needs stream in and the ones unused
-  for longest are dropped (parts 4a and 4b). Main's wiring can keep `None` until part 5's memory report;
-  `MeshletStreamingStats` (a render-world resource) says what is loaded. The budget's size, and
+  for longest are dropped (parts 4a and 4b). `MeshletStreamingStats` (a render-world resource) reports the page data
+  loaded, what is always resident for the meshes, and the bytes `cluster_buffer_slots` costs (40 a slot: 160 MiB at
+  1<<22, more than the test mesh's pages). Both numbers want sizing per card when main wires them. The budget's size, and
   whether it shows in the editor, is for later: `budget-readout` and `quality-tiers` on main's roadmap.
 - **Known limit, camera viewports (job 6):** the meshlet passes size their depth targets to a camera's viewport but
   draw into the whole render target, so a camera with a `viewport` smaller than its target fails wgpu validation
@@ -252,6 +254,35 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 
 ## Run log
 (Newest first.)
+
+### 2026-12-16 (Guam): job 9 part 5, the memory report ✅ (job 9 done)
+- **Merge:** nothing new on main.
+- **What changed:**
+  - `MeshletStreamingStats` (`crates/bevy_pbr/src/meshlet/streaming.rs`) gains `resident_bytes` (every mesh's BVH,
+    meshlets, cull data, residency and use stamps: always on the GPU, growing with the meshes, not the budget) and
+    `cluster_slot_bytes` (the cull queues and the raster hooks' cluster lists, sized by `cluster_buffer_slots`: 40
+    bytes a slot, fixed at start). `ResourceManager::cluster_slot_bytes()` and the mesh manager's
+    `streaming_stats()` supply them.
+  - `vg-render`: the streaming cases print the whole report; `evict` now also shoots every 2nd frame for 30 frames
+    after the turn, and one of those must differ from `draw` by more than 0.1 per channel (the side now facing the
+    camera drawn coarser while its pages stream in), besides matching `draw` once settled.
+  - `vg-bench COUNT BUDGET` streams with a page budget and ends with the report.
+- **API decisions (engine only):** the report is the existing stats resource, filled every frame; the cluster-slot
+  bytes count only the buffers sized by the slots (the per-view targets and instance buffers are not).
+- **Numbers** (lavapipe):
+  - `vg-render` (the 1.31 M-triangle mesh, 1<<16 slots): everything loaded is 51.63 MiB of page data in 281 pages;
+    under `evict`'s 6.9 MB budget 6,881,952 bytes in 36 pages, 2 dropped. Always resident: 2,097,712 bytes for the
+    mesh and 2,621,440 for the cluster slots.
+  - After `evict`'s turn every shot in the 30 frames measured was 0.64 per channel from `draw` (coarser), and the
+    settled picture 0.0. Pages arrive slowly there: a page used in the last 30 frames can't be dropped, so the near
+    side's pages wait for the far side's to age out. Fine for a test; on a real camera turning fast it would show
+    as a short blur, worth watching on the RTX card.
+  - `vg-bench 1000` (1<<22 slots), budget none and 0: the same CPU times (static 0.27 / 0.29 ms, 1% moving 0.34 /
+    0.36, 1% replaced 0.40 / 0.40 ms per frame), because its small mesh is a single page (51,708 bytes) that is
+    always loaded. 2,424 bytes resident for the mesh, **160 MiB for the cluster slots**: at 1<<22 slots the slot
+    buffers outweigh everything else by far, so the slot count is the first memory setting to size per card.
+  - Proof: with no page budget, `evict`'s shots after the turn are all 0.00 from `draw` and the case fails.
+- **Checks:** still running at this commit; their results follow in the next one.
 
 **GPU-testable here: yes.** Lavapipe (`llvmpipe (LLVM 20.1.2, 256 bits)`, Vulkan, Cpu) has all six features
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws

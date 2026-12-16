@@ -1,10 +1,13 @@
 //! Tessera's instance benchmark: `vg-bench COUNT` places COUNT copies of a small baked test mesh on a grid, with a
 //! camera and a shadowed sun (so five views: the camera and four cascades), runs headless and prints the CPU time the
 //! meshlet systems take per frame (`MeshletCpuTimes`): with nothing moving, with 1% of the copies moving, and with
-//! 1% replaced each frame (despawned, and spawned anew with another material).
+//! 1% replaced each frame (despawned, and spawned anew with another material). `vg-bench COUNT BUDGET` streams with
+//! a page budget of BUDGET bytes (Tessera job 9; without it, every page is loaded). Ends with what is on the GPU
+//! (`MeshletStreamingStats`).
 use bevy::camera::RenderTarget;
 use bevy::pbr::experimental::meshlet::{
-    MeshletCpuTimes, MeshletMesh, MeshletMesh3d, MeshletPlugin, MESHLET_DEFAULT_VERTEX_POSITION_QUANTIZATION_FACTOR,
+    MeshletCpuTimes, MeshletMesh, MeshletMesh3d, MeshletPlugin, MeshletStreamingStats,
+    MESHLET_DEFAULT_VERTEX_POSITION_QUANTIZATION_FACTOR,
 };
 use bevy::prelude::*;
 use bevy::render::pipelined_rendering::PipelinedRenderingPlugin;
@@ -31,6 +34,7 @@ struct Parts(Handle<MeshletMesh>, [Handle<StandardMaterial>; 2]);
 
 fn main() -> AppExit {
     let count: u32 = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(10_000);
+    let page_budget: Option<u64> = std::env::args().nth(2).and_then(|a| a.parse().ok());
     let mut app = App::new();
     let render = beverly::gpu::render_plugin(&mut app);
     let caps = app.world().resource::<beverly::gpu::GpuCaps>().clone();
@@ -45,7 +49,7 @@ fn main() -> AppExit {
             .disable::<WinitPlugin>()
             // the render world's resources are read straight after each update
             .disable::<PipelinedRenderingPlugin>(),
-        MeshletPlugin { cluster_buffer_slots: 1 << 22, supported: caps.virtual_geometry(), fallback: false, page_budget: None },
+        MeshletPlugin { cluster_buffer_slots: 1 << 22, supported: caps.virtual_geometry(), fallback: false, page_budget },
     ))
     .insert_resource(Phase(0))
     .add_systems(Startup, move |mut commands: Commands, mut meshlets: ResMut<Assets<MeshletMesh>>, mut materials: ResMut<Assets<StandardMaterial>>, mut images: ResMut<Assets<Image>>| {
@@ -82,7 +86,7 @@ fn main() -> AppExit {
     app.finish();
     app.cleanup();
 
-    println!("{} copies, {} ({}); ms per frame, average of {MEASURED} frames:", count, caps.name, caps.backend);
+    println!("{} copies, {} ({}), page budget {page_budget:?}; ms per frame, average of {MEASURED} frames:", count, caps.name, caps.backend);
     println!("{:<11} {:>8} {:>8} {:>10} {:>11} {:>8} {:>8}", "", "extract", "queue", "resources", "bind groups", "total", "frame");
     for (label, phase) in [("static", 0), ("1% moving", 1), ("1% replaced", 2)] {
         app.world_mut().resource_mut::<Phase>().0 = phase;
@@ -108,5 +112,10 @@ fn main() -> AppExit {
             ms(sum.extract), ms(sum.queue), ms(sum.prepare_resources), ms(sum.prepare_bind_groups), ms(total), ms(frame)
         );
     }
+    let stats = *app.sub_app(RenderApp).world().resource::<MeshletStreamingStats>();
+    println!(
+        "on the GPU: {} bytes of page data in {} pages ({} dropped), {} always resident for the meshes, {} for the cluster slots",
+        stats.loaded_page_bytes, stats.loaded_pages, stats.dropped_pages, stats.resident_bytes, stats.cluster_slot_bytes
+    );
     AppExit::Success
 }

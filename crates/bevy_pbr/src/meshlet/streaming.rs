@@ -6,7 +6,7 @@
 //! after the frame is submitted; a later frame's prepare hands them to the [`MeshletMeshManager`], which loads the
 //! pages asked for and drops the ones unused for longest.
 
-use super::meshlet_mesh_manager::MeshletMeshManager;
+use super::{meshlet_mesh_manager::MeshletMeshManager, resource_manager::ResourceManager};
 use alloc::sync::Arc;
 use bevy_ecs::{
     resource::Resource,
@@ -47,13 +47,18 @@ pub struct MeshletPageRequests {
     frame: u32,
 }
 
-/// Tessera: what streaming holds now: the bytes of page data loaded (against [`super::MeshletPlugin::page_budget`]),
-/// how many pages are loaded, and how many have been dropped to make room so far.
+/// Tessera: what virtual geometry holds on the GPU now. Streaming: the bytes of page data loaded (against
+/// [`super::MeshletPlugin::page_budget`]), how many pages are loaded, and how many have been dropped to make room so
+/// far. Always resident: the meshes' BVHs, meshlets, cull data and residency (`resident_bytes`, which grows with the
+/// meshes, not the budget), and the cull queues sized by [`super::MeshletPlugin::cluster_buffer_slots`]
+/// (`cluster_slot_bytes`, fixed at start).
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct MeshletStreamingStats {
     pub loaded_page_bytes: u64,
     pub loaded_pages: usize,
     pub dropped_pages: u64,
+    pub resident_bytes: u64,
+    pub cluster_slot_bytes: u64,
 }
 
 struct Readback {
@@ -139,6 +144,7 @@ pub fn prepare_meshlet_page_requests(
     mut page_requests: ResMut<MeshletPageRequests>,
     mut meshlet_mesh_manager: ResMut<MeshletMeshManager>,
     mut stats: ResMut<MeshletStreamingStats>,
+    resource_manager: Res<ResourceManager>,
     render_device: Res<RenderDevice>,
     render_queue: Res<RenderQueue>,
 ) {
@@ -153,8 +159,15 @@ pub fn prepare_meshlet_page_requests(
             meshlet_mesh_manager.request_meshlet_pages(&meshlets[..count]);
         }
     }
-    let (loaded_page_bytes, loaded_pages, dropped_pages) = meshlet_mesh_manager.streaming_stats();
-    *stats = MeshletStreamingStats { loaded_page_bytes, loaded_pages, dropped_pages };
+    let (loaded_page_bytes, loaded_pages, dropped_pages, resident_bytes) =
+        meshlet_mesh_manager.streaming_stats();
+    *stats = MeshletStreamingStats {
+        loaded_page_bytes,
+        loaded_pages,
+        dropped_pages,
+        resident_bytes,
+        cluster_slot_bytes: resource_manager.cluster_slot_bytes(),
+    };
 
     let frame = meshlet_mesh_manager.next_frame();
     page_requests.frame = frame;
