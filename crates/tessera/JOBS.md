@@ -282,7 +282,10 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
     always loaded. 2,424 bytes resident for the mesh, **160 MiB for the cluster slots**: at 1<<22 slots the slot
     buffers outweigh everything else by far, so the slot count is the first memory setting to size per card.
   - Proof: with no page budget, `evict`'s shots after the turn are all 0.00 from `draw` and the case fails.
-- **Checks:** still running at this commit; their results follow in the next one.
+- **Checks:** every `vg-render` case passes, full and fallback; the editor builds and tests pass with `tessera` off
+  and on (128 each); the tessera crate's tests (12) and the fork's unit test (1) pass; `tools/run-tests.sh` passes
+  (31). (`evict` first failed in the full run because the proof's no-budget build of `vg-render` was still the binary;
+  rebuilt from the restored source, it passes on both paths with the numbers above.)
 
 **GPU-testable here: yes.** Lavapipe (`llvmpipe (LLVM 20.1.2, 256 bits)`, Vulkan, Cpu) has all six features
 (`GpuCaps::virtual_geometry()` true, the editor's `Graphics card:` log says `virtual geometry: yes`) and really draws
