@@ -142,9 +142,18 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
      5. ✅ (2026-12-16) Memory report against `cluster_buffer_slots` (`MeshletStreamingStats`: page data, the
         meshes' always-resident data, the cluster-slot buffers), `vg-render evict` also checks the view is drawn
         coarser first while its pages stream in, and `vg-bench COUNT BUDGET` numbers.
-10. ⬜ **Mesh shaders.**
+10. 🔶 **Mesh shaders.**
     - Find out what wgpu 30 offers (`EXPERIMENTAL_MESH_SHADER` or the current name) on Vulkan and DX12, and write it up.
     - If usable, add a mesh-shader hardware raster path chosen by `GpuCaps`; otherwise ⏸ with the findings.
+    - **Part 1 ✅ (2026-12-17): the findings** (`docs/tessera.md`, *Mesh shaders*): usable on Vulkan; Bevy 0.20.1 and
+      its WESL already carry it; lavapipe here draws mesh shaders correctly, so the path can be checked here.
+    - **Left, in order:**
+      2. The mesh path for the main view and shadows: `GpuCaps` says whether the card has mesh shaders and a
+         `MeshletPlugin` setting turns the path on; one mesh workgroup per large cluster (a `.wesl` beside the
+         vertex raster, sharing its outputs), `fill_counts` writing workgroup counts (in a 2D grid past 65,535), and
+         `vg-render` cases that must match the vertex path pixel for pixel, full and fallback.
+      3. The raster-hook bins on the mesh path (vertex offset and alpha mask), with the hook cases matching too.
+      4. `vg-bench` numbers for both paths (on lavapipe for the record; the speed-up shows only on a real card).
 
 **Waiting on interactive sessions or main** (don't start these):
 - Wiring into the editor's cameras (the SMAA swap and `GpuCaps` are built on main).
@@ -254,6 +263,20 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 
 ## Run log
 (Newest first.)
+
+### 2026-12-17 (Guam): job 10 part 1, what wgpu offers for mesh shaders 🔶
+- **Merge:** nothing new on main.
+- **What changed:** no code. The findings are in `docs/tessera.md` (*Mesh shaders*); job 10 now has parts 2–4.
+- **How it was found:** wgpu 30.0.1's, naga's, wesl 0.6.0's and bevy_render 0.20.1's sources, wgpu's mesh-shading
+  spec (`docs/api-specs/mesh_shading.md` at v30.0.1), and a throwaway probe built against wgpu 30.0.1 (not
+  committed): a mesh-shader triangle with and without a task stage, and 1,024 workgroups of 64 threads each
+  writing an 8x8 vertex tile (98 triangles) in parallel with a barrier, checked pixel by pixel, 20 times.
+- **Results (lavapipe, Mesa 25.2.8):** `EXPERIMENTAL_MESH_SHADER` is there; limits 256 vertices, 256 primitives,
+  1,024 threads a workgroup, 16 KiB payload, 2^22 workgroups a draw. The triangle drew 1,682 of 4,096 pixels both
+  ways (about 1,660 expected); the tiles had all 65,536 pixels right in all 20 runs, compiled straight and through
+  WESL with Bevy's options. Without wesl's `naga-ext` feature WESL rejects the mesh built-ins, but Bevy turns it on.
+- **For the RTX card:** whether the mesh path is faster than the vertex path there, once part 2 exists.
+- **Checks:** still running at this commit; their results follow in the next one.
 
 ### 2026-12-16 (Guam): job 9 part 5, the memory report ✅ (job 9 done)
 - **Merge:** nothing new on main.
