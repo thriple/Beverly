@@ -276,7 +276,8 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
   ways (about 1,660 expected); the tiles had all 65,536 pixels right in all 20 runs, compiled straight and through
   WESL with Bevy's options. Without wesl's `naga-ext` feature WESL rejects the mesh built-ins, but Bevy turns it on.
 - **For the RTX card:** whether the mesh path is faster than the vertex path there, once part 2 exists.
-- **Checks:** still running at this commit; their results follow in the next one.
+- **Checks:** the editor builds and tests pass with `tessera` off and on (128 each); `tools/run-tests.sh` passes
+  (31). The `vg-render` cases weren't rerun: no code changed since last night's run, which passed them all.
 
 ### 2026-12-16 (Guam): job 9 part 5, the memory report ✅ (job 9 done)
 - **Merge:** nothing new on main.
