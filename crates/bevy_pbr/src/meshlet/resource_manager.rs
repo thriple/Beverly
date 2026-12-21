@@ -49,7 +49,7 @@ pub struct ResourceManager {
     // TODO
     previous_depth_pyramids: EntityHashMap<TextureView>,
     /// Tessera: each view's counter and indirect-argument buffers (`VIEW_BUFFERS`)
-    view_buffers: EntityHashMap<[Buffer; 16]>,
+    view_buffers: EntityHashMap<[Buffer; 17]>,
     /// Tessera: each view's depth pyramid, with the size it was made for
     view_depth_pyramids: EntityHashMap<(UVec2, Arc<ViewDepthPyramid>)>,
     /// Tessera: each view's bind groups, with the resources they were made from
@@ -74,6 +74,8 @@ pub struct ResourceManager {
     pub material_shade_bind_group_layout: BindGroupLayoutDescriptor,
     pub fill_counts_bind_group_layout: BindGroupLayoutDescriptor,
     pub remap_1d_to_2d_dispatch_bind_group_layout: Option<BindGroupLayoutDescriptor>,
+    /// Tessera: sizing the mesh-shader raster's grid (`mesh_raster_dispatch.wesl`), when it is used
+    pub mesh_raster_dispatch_bind_group_layout: Option<BindGroupLayoutDescriptor>,
     /// Tessera: sorting the hardware clusters by raster bin (`raster_bins.wesl`): each bin's cluster count, cursor and
     /// indirect draw (index = bin), the scatter pass's dispatch, and the clusters' slots sorted by bin
     pub(crate) raster_bin_counts: Buffer,
@@ -111,7 +113,12 @@ impl ResourceManager {
         .sum()
     }
 
-    pub fn new(cluster_buffer_slots: u32, render_device: &RenderDevice, fallback: bool) -> Self {
+    pub fn new(
+        cluster_buffer_slots: u32,
+        render_device: &RenderDevice,
+        fallback: bool,
+        mesh_shaders: bool,
+    ) -> Self {
         // Tessera: the main view's picture is R32Uint ids in the 32-bit fallback
         let bins = (super::raster_hooks::MAX_RASTER_BINS + 1) as u64;
         let buffer = |label, size, usage| {
@@ -126,6 +133,12 @@ impl ResourceManager {
             TextureFormat::R32Uint
         } else {
             TextureFormat::R64Uint
+        };
+        // Tessera: the raster bind groups are read by the mesh stage too when it draws the large clusters
+        let raster_stages = if mesh_shaders {
+            ShaderStages::FRAGMENT | ShaderStages::VERTEX | ShaderStages::COMPUTE | ShaderStages::MESH
+        } else {
+            ShaderStages::FRAGMENT | ShaderStages::VERTEX | ShaderStages::COMPUTE
         };
         let needs_dispatch_remap =
             cluster_buffer_slots > render_device.limits().max_compute_workgroups_per_dimension;
@@ -423,7 +436,7 @@ impl ResourceManager {
             visibility_buffer_raster_bind_group_layout: BindGroupLayoutDescriptor::new(
                 "meshlet_visibility_buffer_raster_bind_group_layout",
                 &BindGroupLayoutEntries::sequential(
-                    ShaderStages::FRAGMENT | ShaderStages::VERTEX | ShaderStages::COMPUTE,
+                    raster_stages,
                     (
                         storage_buffer_read_only_sized(false, None),
                         storage_buffer_read_only_sized(false, None),
@@ -443,13 +456,15 @@ impl ResourceManager {
                         // Tessera: the software ones, and each bin's range of them
                         storage_buffer_read_only_sized(false, None),
                         storage_buffer_read_only_sized(false, None),
+                        // Tessera: the mesh-shader raster's grid (`mesh_raster_dispatch.wesl`)
+                        storage_buffer_read_only_sized(false, None),
                     ),
                 ),
             ),
             visibility_buffer_raster_shadow_view_bind_group_layout: BindGroupLayoutDescriptor::new(
                 "meshlet_visibility_buffer_raster_shadow_view_bind_group_layout",
                 &BindGroupLayoutEntries::sequential(
-                    ShaderStages::FRAGMENT | ShaderStages::VERTEX | ShaderStages::COMPUTE,
+                    raster_stages,
                     (
                         storage_buffer_read_only_sized(false, None),
                         storage_buffer_read_only_sized(false, None),
@@ -468,6 +483,8 @@ impl ResourceManager {
                         storage_buffer_read_only_sized(false, None),
                         // Tessera: the software ones, and each bin's range of them
                         storage_buffer_read_only_sized(false, None),
+                        storage_buffer_read_only_sized(false, None),
+                        // Tessera: the mesh-shader raster's grid (`mesh_raster_dispatch.wesl`)
                         storage_buffer_read_only_sized(false, None),
                     ),
                 ),
@@ -543,6 +560,18 @@ impl ResourceManager {
                 )
             },
             fallback,
+            mesh_raster_dispatch_bind_group_layout: mesh_shaders.then(|| {
+                BindGroupLayoutDescriptor::new(
+                    "meshlet_mesh_raster_dispatch_bind_group_layout",
+                    &BindGroupLayoutEntries::sequential(
+                        ShaderStages::COMPUTE,
+                        (
+                            storage_buffer_read_only_sized(false, None),
+                            storage_buffer_sized(false, None),
+                        ),
+                    ),
+                )
+            }),
             // hardware counts, then software ones (`BIN_SLOTS` on in `raster_bins.wesl`)
             raster_bin_counts: buffer("meshlet_raster_bin_counts", 8 * bins, BufferUsages::STORAGE),
             raster_bin_cursors: buffer("meshlet_raster_bin_cursors", 8 * bins, BufferUsages::STORAGE),
@@ -629,6 +658,8 @@ enum ViewBufferStart {
     Count,
     Dispatch,
     Draw,
+    /// Tessera: the mesh-shader raster's grid and cluster count (`mesh_raster_dispatch.wesl`)
+    Mesh,
 }
 
 impl ViewBufferStart {
@@ -644,6 +675,7 @@ impl ViewBufferStart {
             }
             .as_bytes()
             .to_vec(),
+            Self::Mesh => bytemuck::cast_slice(&[0u32, 0, 1, 0]).to_vec(),
         }
     }
 }
@@ -653,7 +685,7 @@ const STORAGE_INDIRECT: BufferUsages = BufferUsages::STORAGE.union(BufferUsages:
 
 /// Tessera: a view's counter and indirect-argument buffers, in the order `prepare_meshlet_per_frame_resources`
 /// takes them (Bevy made these anew each frame; they're kept and reset with a write instead, hence COPY_DST).
-const VIEW_BUFFERS: [(&str, ViewBufferStart, BufferUsages); 16] = [
+const VIEW_BUFFERS: [(&str, ViewBufferStart, BufferUsages); 17] = [
     ("meshlet_second_pass_count", ViewBufferStart::Count, STORAGE),
     ("meshlet_second_pass_dispatch", ViewBufferStart::Dispatch, STORAGE_INDIRECT),
     ("meshlet_first_bvh_cull_count_front", ViewBufferStart::Count, STORAGE),
@@ -670,9 +702,10 @@ const VIEW_BUFFERS: [(&str, ViewBufferStart, BufferUsages); 16] = [
     ("meshlet_back_meshlet_cull_dispatch", ViewBufferStart::Dispatch, STORAGE_INDIRECT),
     ("meshlet_visibility_buffer_software_raster_indirect_args", ViewBufferStart::Dispatch, STORAGE_INDIRECT),
     ("meshlet_visibility_buffer_hardware_raster_indirect_args", ViewBufferStart::Draw, STORAGE_INDIRECT),
+    ("meshlet_visibility_buffer_mesh_raster_args", ViewBufferStart::Mesh, STORAGE_INDIRECT),
 ];
 
-fn view_buffers(render_device: &RenderDevice) -> [Buffer; 16] {
+fn view_buffers(render_device: &RenderDevice) -> [Buffer; 17] {
     VIEW_BUFFERS.map(|(label, start, usage)| {
         render_device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some(label),
@@ -715,6 +748,7 @@ impl MeshletViewResources {
             &self.meshlet_cull_queue,
             &self.visibility_buffer_software_raster_indirect_args,
             &self.visibility_buffer_hardware_raster_indirect_args,
+            &self.visibility_buffer_mesh_raster_args,
         ] {
             key.push(BindKey::Buffer(Some(buffer.id())));
         }
@@ -761,6 +795,8 @@ pub struct MeshletViewResources {
     pub meshlet_cull_queue: Buffer,
     pub visibility_buffer_software_raster_indirect_args: Buffer,
     pub visibility_buffer_hardware_raster_indirect_args: Buffer,
+    /// Tessera: the mesh-shader raster's grid and cluster count, for its indirect draw
+    pub visibility_buffer_mesh_raster_args: Buffer,
     pub depth_pyramid: Arc<ViewDepthPyramid>,
     previous_depth_pyramid: TextureView,
     pub material_depth: Option<CachedTexture>,
@@ -797,6 +833,8 @@ pub struct MeshletViewBindGroups {
     pub resolve_material_depth: Option<BindGroup>,
     pub material_shade: Option<BindGroup>,
     pub remap_1d_to_2d_dispatch: Option<BindGroup>,
+    /// Tessera: sizing the mesh-shader raster's grid, when it is used
+    pub mesh_raster_dispatch: Option<BindGroup>,
     pub fill_counts: BindGroup,
     /// Tessera: sorting the hardware clusters by raster bin (for `bin_offsets`, for `bin_scatter`)
     pub raster_bins: [BindGroup; 2],
@@ -964,7 +1002,7 @@ pub fn prepare_meshlet_per_frame_resources(
         );
 
         // Tessera: the view's counters and indirect arguments are made once, and reset here each frame
-        let [second_pass_count, second_pass_dispatch, first_bvh_cull_count_front, first_bvh_cull_dispatch_front, first_bvh_cull_count_back, first_bvh_cull_dispatch_back, second_bvh_cull_count_front, second_bvh_cull_dispatch_front, second_bvh_cull_count_back, second_bvh_cull_dispatch_back, front_meshlet_cull_count, front_meshlet_cull_dispatch, back_meshlet_cull_count, back_meshlet_cull_dispatch, visibility_buffer_software_raster_indirect_args, visibility_buffer_hardware_raster_indirect_args] =
+        let [second_pass_count, second_pass_dispatch, first_bvh_cull_count_front, first_bvh_cull_dispatch_front, first_bvh_cull_count_back, first_bvh_cull_dispatch_back, second_bvh_cull_count_front, second_bvh_cull_dispatch_front, second_bvh_cull_count_back, second_bvh_cull_dispatch_back, front_meshlet_cull_count, front_meshlet_cull_dispatch, back_meshlet_cull_count, back_meshlet_cull_dispatch, visibility_buffer_software_raster_indirect_args, visibility_buffer_hardware_raster_indirect_args, visibility_buffer_mesh_raster_args] =
             resource_manager
                 .view_buffers
                 .entry(view_entity)
@@ -987,6 +1025,7 @@ pub fn prepare_meshlet_per_frame_resources(
             &back_meshlet_cull_dispatch,
             &visibility_buffer_software_raster_indirect_args,
             &visibility_buffer_hardware_raster_indirect_args,
+            &visibility_buffer_mesh_raster_args,
         ]) {
             render_queue.write_buffer(buffer, 0, &start.bytes());
         }
@@ -1088,6 +1127,7 @@ pub fn prepare_meshlet_per_frame_resources(
             meshlet_cull_queue: resource_manager.cluster_cull_candidate_queue.clone(),
             visibility_buffer_software_raster_indirect_args,
             visibility_buffer_hardware_raster_indirect_args,
+            visibility_buffer_mesh_raster_args,
             depth_pyramid,
             previous_depth_pyramid,
             material_depth: not_shadow_view
@@ -1503,6 +1543,9 @@ pub fn prepare_meshlet_view_bind_groups(
                 resource_manager.hook_raster_clusters.as_entire_binding(),
                 resource_manager.hook_software_clusters.as_entire_binding(),
                 resource_manager.raster_bin_software_ranges.as_entire_binding(),
+                view_resources
+                    .visibility_buffer_mesh_raster_args
+                    .as_entire_binding(),
             )),
         );
 
@@ -1567,6 +1610,24 @@ pub fn prepare_meshlet_view_bind_groups(
                             .as_entire_binding(),
                         resource_manager
                             .software_raster_cluster_count
+                            .as_entire_binding(),
+                    )),
+                )
+            });
+
+        let mesh_raster_dispatch = resource_manager
+            .mesh_raster_dispatch_bind_group_layout
+            .as_ref()
+            .map(|layout| {
+                render_device.create_bind_group(
+                    "meshlet_mesh_raster_dispatch_bind_group",
+                    &pipeline_cache.get_bind_group_layout(layout),
+                    &BindGroupEntries::sequential((
+                        view_resources
+                            .visibility_buffer_hardware_raster_indirect_args
+                            .as_entire_binding(),
+                        view_resources
+                            .visibility_buffer_mesh_raster_args
                             .as_entire_binding(),
                     )),
                 )
@@ -1671,6 +1732,7 @@ pub fn prepare_meshlet_view_bind_groups(
             resolve_material_depth,
             material_shade,
             remap_1d_to_2d_dispatch,
+            mesh_raster_dispatch,
             fill_counts,
             raster_bins,
         };

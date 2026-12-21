@@ -141,9 +141,19 @@ pub struct MeshletPlugin {
     /// fit; until a page loads, the simpler meshlets made from it draw in its place. When the budget is full, the
     /// pages unused for longest are dropped to make room. [`MeshletStreamingStats`] says what is loaded.
     pub page_budget: Option<u64>,
+    /// Tessera: draw the large clusters with mesh shaders (one mesh workgroup per cluster) instead of the vertex
+    /// pipeline, when the card has them (Beverly: `GpuCaps::mesh_shaders`). The render device is checked for
+    /// [`MeshletPlugin::mesh_shader_wgpu_features`] and the limits a cluster needs; without them, or in the 32-bit
+    /// fallback (for now), the vertex pipeline draws them. [`MeshletMeshShaders`] says which it is.
+    pub mesh_shaders: bool,
 }
 
 impl MeshletPlugin {
+    /// Tessera: what the mesh-shader raster needs of the card, besides [`MeshletPlugin::required_wgpu_features`].
+    pub fn mesh_shader_wgpu_features() -> WgpuFeatures {
+        WgpuFeatures::EXPERIMENTAL_MESH_SHADER
+    }
+
     /// Tessera: what the 32-bit fallback needs of the card.
     pub fn fallback_wgpu_features() -> WgpuFeatures {
         WgpuFeatures::TEXTURE_ATOMIC | WgpuFeatures::DEPTH_CLIP_CONTROL | WgpuFeatures::IMMEDIATES
@@ -183,6 +193,8 @@ impl Plugin for MeshletPlugin {
         embedded_asset!(app, "cull_clusters.wesl");
         embedded_asset!(app, "visibility_buffer_software_raster.wesl");
         embedded_asset!(app, "visibility_buffer_hardware_raster.wesl");
+        embedded_asset!(app, "visibility_buffer_mesh_raster.wesl");
+        embedded_asset!(app, "mesh_raster_dispatch.wesl");
         embedded_asset!(app, "meshlet_mesh_material.wesl");
         embedded_asset!(app, "resolve_render_targets.wesl");
         embedded_asset!(app, "remap_1d_to_2d_dispatch.wesl");
@@ -199,6 +211,7 @@ impl Plugin for MeshletPlugin {
         // Tessera: on a card that can't draw virtual geometry, nothing on the render side is added
         render_app.insert_resource(MeshletAvailable(false));
         render_app.insert_resource(MeshletFallback(self.fallback));
+        render_app.insert_resource(MeshletMeshShaders(self.mesh_shaders));
         if !self.supported {
             info!("MeshletPlugin: the graphics card can't draw virtual geometry; meshlet meshes won't be drawn.");
             return;
@@ -206,17 +219,26 @@ impl Plugin for MeshletPlugin {
 
         let fallback = self.fallback;
         let page_budget = self.page_budget;
+        let check_meshlet_features = move |render_device: Res<RenderDevice>,
+                                           fallback: Res<MeshletFallback>,
+                                           available: ResMut<MeshletAvailable>,
+                                           mesh_shaders: ResMut<MeshletMeshShaders>| {
+            check_meshlet_features(render_device, fallback, available, mesh_shaders, cluster_buffer_slots);
+        };
         let init_meshlet_mesh_manager =
             move |commands: Commands, render_device: Res<RenderDevice>| {
                 init_meshlet_mesh_manager(commands, render_device, page_budget);
             };
         let init_resource_manager_system =
-            move |mut commands: Commands, render_device: Res<RenderDevice>| {
+            move |mut commands: Commands,
+                  render_device: Res<RenderDevice>,
+                  mesh_shaders: Res<MeshletMeshShaders>| {
                 commands
                     .insert_resource(ResourceManager::new(
                         cluster_buffer_slots,
                         &render_device,
                         fallback,
+                        mesh_shaders.0,
                     ));
             };
 
@@ -332,6 +354,11 @@ pub struct MeshletAvailable(pub bool);
 #[derive(bevy_ecs::resource::Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MeshletFallback(pub bool);
 
+/// Tessera: whether the large clusters are drawn with mesh shaders ([`MeshletPlugin::mesh_shaders`]), in the
+/// render world: asked for, and the render device has the feature and the limits (checked at startup).
+#[derive(bevy_ecs::resource::Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeshletMeshShaders(pub bool);
+
 /// Tessera: run condition for the meshlet render systems (false without the plugin, too).
 pub(crate) fn meshlet_available(available: Option<Res<MeshletAvailable>>) -> bool {
     available.is_some_and(|available| available.0)
@@ -343,6 +370,8 @@ fn check_meshlet_features(
     render_device: Res<RenderDevice>,
     fallback: Res<MeshletFallback>,
     mut available: ResMut<MeshletAvailable>,
+    mut mesh_shaders: ResMut<MeshletMeshShaders>,
+    cluster_buffer_slots: u32,
 ) {
     let features = render_device.features();
     let required = if fallback.0 {
@@ -356,6 +385,24 @@ fn check_meshlet_features(
             "MeshletPlugin can't be used. GPU lacks support for required features: {:?}. Meshlet meshes won't be drawn.",
             required.difference(features)
         );
+    }
+
+    // Tessera: the mesh-shader raster draws a cluster (up to 256 vertices and 128 triangles) per 128-thread
+    // workgroup, and a pass's clusters in one grid: it needs the feature and those limits, and isn't in the
+    // fallback yet
+    if mesh_shaders.0 {
+        let limits = render_device.limits();
+        let fits = limits.max_mesh_output_vertices >= 256
+            && limits.max_mesh_output_primitives >= 128
+            && limits.max_mesh_invocations_per_workgroup >= 128
+            && limits.max_mesh_invocations_per_dimension >= 128
+            && limits.max_mesh_workgroups_per_dimension > 0
+            && cluster_buffer_slots as u64 + limits.max_mesh_workgroups_per_dimension as u64
+                <= limits.max_mesh_workgroup_total_count as u64;
+        mesh_shaders.0 = !fallback.0 && features.contains(MeshletPlugin::mesh_shader_wgpu_features()) && fits;
+        if !mesh_shaders.0 {
+            info!("MeshletPlugin: drawing large clusters with the vertex pipeline (no mesh shaders: fallback {}, feature {}, limits fit {fits}).", fallback.0, features.contains(MeshletPlugin::mesh_shader_wgpu_features()));
+        }
     }
 }
 

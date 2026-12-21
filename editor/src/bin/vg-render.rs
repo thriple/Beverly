@@ -36,9 +36,12 @@
 //! both: the mesh starts turned away and turns back at frame `EVICT_TURN`, so it can only look like `draw` if pages
 //! of the far side were dropped to make room (and it fails if none were, or the budget was overrun). Its shots in the
 //! frames after the turn must show the near side coarser first, while its pages stream in.
+//! A last argument `mesh` draws the large clusters with mesh shaders (Tessera job 10): it fails if they weren't used,
+//! and a picture whose file is named `mesh-NAME` must match `NAME` beside it, the same case drawn by the vertex
+//! pipeline, pixel for pixel (`streaming` and `evict` still compare with `draw.png`).
 use beverly::gpu::GpuCaps;
 use bevy::pbr::experimental::meshlet::{
-    MeshletMesh, MeshletMesh3d, MeshletPlugin, MeshletRasterHooks, MeshletStreamingStats,
+    MeshletMesh, MeshletMesh3d, MeshletMeshShaders, MeshletPlugin, MeshletRasterHooks, MeshletStreamingStats,
     MESHLET_DEFAULT_VERTEX_POSITION_QUANTIZATION_FACTOR,
     MESHLET_RASTER_IMPORTS, MESHLET_RASTER_STAGE,
 };
@@ -64,6 +67,10 @@ const EARLY_MIN_DIFF: f32 = 0.1;
 /// The render world's streaming numbers, copied out each frame for the checks.
 #[derive(Resource, Clone, Default)]
 struct StreamStats(Arc<Mutex<MeshletStreamingStats>>);
+
+/// Whether the render world drew the large clusters with mesh shaders (`mesh`).
+#[derive(Resource, Clone, Default)]
+struct MeshUsed(Arc<std::sync::atomic::AtomicBool>);
 
 /// Frames drawn before the screenshot: the pipelines compile in the background first (on lavapipe 30 frames
 /// were still black), and the culling needs last frame's depth.
@@ -323,8 +330,12 @@ fn checker_with_mips(size: u32, cell: u32) -> Image {
 
 fn main() -> AppExit {
     let path = PathBuf::from(std::env::args().nth(1).unwrap_or("test-output/tessera/test-mesh.png".into()));
-    let like = matches!(std::env::args().nth(2).as_deref(), Some("streaming" | "evict")).then(|| path.with_file_name("draw.png")).filter(|p| p.exists());
     let case = std::env::args().nth(2).unwrap_or_default();
+    let mesh = std::env::args().skip(3).any(|a| a == "mesh");
+    // the picture to match: `draw.png` for the streaming cases, the vertex pipeline's picture of the case with `mesh`
+    let vertex_picture = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix("mesh-")).map(|n| path.with_file_name(n));
+    let like = if matches!(case.as_str(), "streaming" | "evict") { Some(path.with_file_name("draw.png")) } else if mesh { vertex_picture } else { None }.filter(|p| p.exists());
+    let exact = mesh && !matches!(case.as_str(), "streaming" | "evict");
     let evict = case == "evict";
     // a third argument `fallback` draws with Tessera's 32-bit fallback, on a device without 64-bit atomics,
     // `SHADER_INT64` or subgroups
@@ -364,6 +375,7 @@ fn main() -> AppExit {
                 "evict" => Some(EVICT_BUDGET),
                 _ => None,
             },
+            mesh_shaders: mesh,
         },
     ))
     .insert_resource(Shot { path, frame: 0, saved: None, check_holes: case == "grid" || case == "hooks" || case == "reach", check_drawn: matches!(case.as_str(), "draw" | "stand-ins" | "streaming" | "evict"), check_half: case == "mask" || case == "deferred", check_shadow: case == "shadow", check_bins: case == "bins", like, settle: if case.starts_with("moved") || case == "deferred-lit" { 3 * SETTLE_FRAMES } else if case == "evict" { 2 * SETTLE_FRAMES } else { SETTLE_FRAMES }, targets: vec![], captured: vec![], early: vec![] });
@@ -457,12 +469,15 @@ fn main() -> AppExit {
     // streaming's numbers, from the render world
     let stats = StreamStats::default();
     app.insert_resource(stats.clone());
-    app.sub_app_mut(bevy::render::RenderApp).insert_resource(stats).add_systems(
+    let mesh_used = MeshUsed::default();
+    app.insert_resource(mesh_used.clone());
+    app.sub_app_mut(bevy::render::RenderApp).insert_resource(stats).insert_resource(mesh_used).add_systems(
         bevy::render::Render,
-        (|from: Option<Res<MeshletStreamingStats>>, to: Res<StreamStats>| {
+        (|from: Option<Res<MeshletStreamingStats>>, to: Res<StreamStats>, mesh: Option<Res<MeshletMeshShaders>>, used: Res<MeshUsed>| {
             if let Some(from) = from {
                 *to.0.lock().unwrap() = *from;
             }
+            used.0.store(mesh.is_some_and(|mesh| mesh.0), std::sync::atomic::Ordering::Relaxed);
         })
         .in_set(bevy::render::RenderSystems::Cleanup),
     );
@@ -475,14 +490,15 @@ fn main() -> AppExit {
             }
         });
     }
-    app.add_systems(Update, move |shot: ResMut<Shot>, commands: Commands, exit: MessageWriter<AppExit>, stats: Res<StreamStats>| {
-        shoot(shot, commands, exit, stats, evict)
+    app.add_systems(Update, move |shot: ResMut<Shot>, commands: Commands, exit: MessageWriter<AppExit>, stats: Res<StreamStats>, used: Res<MeshUsed>| {
+        shoot(shot, commands, exit, stats, evict, mesh.then(|| (used.0.load(std::sync::atomic::Ordering::Relaxed), exact)))
     })
     .run()
 }
 
 /// Takes the screenshot once the view has settled, then exits once it's saved.
-fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter<AppExit>, stats: Res<StreamStats>, evict: bool) {
+/// `mesh`: whether mesh shaders drew, and whether the picture must match `like` exactly.
+fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter<AppExit>, stats: Res<StreamStats>, evict: bool, mesh: Option<(bool, bool)>) {
     shot.frame += 1;
     if shot.frame == shot.settle && !shot.targets.is_empty() {
         for (i, target) in shot.targets.clone().into_iter().enumerate() {
@@ -529,6 +545,10 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
             };
             let mut ok = std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new("."))).is_ok() && rgb.save(&path).is_ok();
             println!("screenshot {}: {}", path.display(), if ok { "saved" } else { "failed" });
+            if let Some((used, _)) = mesh {
+                println!("mesh shaders drew the large clusters: {used}");
+                ok &= used;
+            }
             if check_holes {
                 let holes = holes_inside(&rgb);
                 println!("grid holes: {holes:?}");
@@ -536,8 +556,9 @@ fn shoot(mut shot: ResMut<Shot>, mut commands: Commands, mut exit: MessageWriter
             }
             if let Some(like) = &like {
                 let difference = difference(like, &rgb);
-                println!("differs from {} by {difference:?} per channel (at most {TILING_MAX_DIFF})", like.display());
-                ok &= difference.is_some_and(|d| d <= TILING_MAX_DIFF);
+                let most = if mesh.is_some_and(|(_, exact)| exact) { 0.0 } else { TILING_MAX_DIFF };
+                println!("differs from {} by {difference:?} per channel (at most {most})", like.display());
+                ok &= difference.is_some_and(|d| d <= most);
                 if evict {
                     let early: Vec<String> = shot.early.iter().map(|(frame, d)| format!("{frame}: {d:.2}")).collect();
                     let coarser = shot.early.iter().map(|e| e.1).fold(0.0, f32::max);

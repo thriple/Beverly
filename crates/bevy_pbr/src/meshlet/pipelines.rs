@@ -10,6 +10,7 @@ use bevy_ecs::{
     world::World,
 };
 use bevy_render::render_resource::*;
+use bevy_material::descriptor::{MeshPipelineDescriptor, MeshState};
 use bevy_shader::{Shader, ShaderDefVal};
 use bevy_utils::default;
 
@@ -38,6 +39,9 @@ pub struct MeshletPipelines {
     resolve_material_depth: CachedRenderPipelineId,
     remap_1d_to_2d_dispatch: Option<CachedComputePipelineId>,
     fill_counts: CachedComputePipelineId,
+    /// Tessera: sizes the mesh-shader raster's grid, when the large clusters are drawn with mesh shaders (then the
+    /// three hardware raster pipelines above are mesh pipelines)
+    mesh_raster_dispatch: Option<CachedComputePipelineId>,
     pub(crate) meshlet_mesh_material: Handle<Shader>,
 }
 
@@ -49,6 +53,7 @@ pub fn init_meshlet_pipelines(
     pipeline_cache: Res<PipelineCache>,
     asset_server: Res<AssetServer>,
     fallback: Res<super::MeshletFallback>,
+    mesh_shaders: Res<super::MeshletMeshShaders>,
 ) {
     // Tessera: in the 32-bit fallback every cluster goes to the hardware rasterizer (the software one needs 64-bit
     // atomics and subgroups)
@@ -146,6 +151,82 @@ pub fn init_meshlet_pipelines(
     let remap_1d_to_2d_dispatch =
         load_embedded_asset!(asset_server.as_ref(), "remap_1d_to_2d_dispatch.wesl");
     let fill_counts = load_embedded_asset!(asset_server.as_ref(), "fill_counts.wesl");
+    // Tessera: the large clusters drawn with mesh shaders (job 10): a mesh pipeline in place of each of the hardware
+    // raster's vertex pipelines, with the same layout, output and fragment work
+    let mesh_raster = mesh_shaders.0.then(|| {
+        (
+            load_embedded_asset!(asset_server.as_ref(), "visibility_buffer_mesh_raster.wesl"),
+            load_embedded_asset!(asset_server.as_ref(), "mesh_raster_dispatch.wesl"),
+        )
+    });
+    let mesh_pipeline = |label: &'static str,
+                         layout: &BindGroupLayoutDescriptor,
+                         output: bool,
+                         unclipped_depth: bool|
+     -> Option<CachedRenderPipelineId> {
+        let (shader, _) = mesh_raster.as_ref()?;
+        let mut shader_defs: Vec<ShaderDefVal> = vec!["MESHLET_VISIBILITY_BUFFER_RASTER_PASS".into()];
+        if output {
+            shader_defs.push("MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into());
+        }
+        Some(pipeline_cache.queue_mesh_pipeline(MeshPipelineDescriptor {
+            label: Some(label.into()),
+            layout: vec![layout.clone()],
+            immediate_size: 4,
+            mesh: MeshState {
+                shader: shader.clone(),
+                shader_defs: shader_defs.clone(),
+                entry_point: Some("mesh".into()),
+                constants: vec![],
+            },
+            primitive: PrimitiveState {
+                unclipped_depth,
+                ..default()
+            },
+            fragment: Some(FragmentState {
+                shader: shader.clone(),
+                shader_defs,
+                entry_point: Some("fragment".into()),
+                targets: vec![Some(ColorTargetState {
+                    format: TextureFormat::R8Uint,
+                    blend: None,
+                    write_mask: ColorWrites::empty(),
+                })],
+                constants: vec![],
+            }),
+            ..default()
+        }))
+    };
+    let mesh_raster_main = mesh_pipeline(
+        "meshlet_visibility_buffer_mesh_raster_pipeline",
+        &visibility_buffer_raster_layout,
+        true,
+        false,
+    );
+    let mesh_raster_shadow_view = mesh_pipeline(
+        "meshlet_visibility_buffer_mesh_raster_shadow_view_pipeline",
+        &visibility_buffer_raster_shadow_view_layout,
+        false,
+        false,
+    );
+    let mesh_raster_shadow_view_unclipped = mesh_pipeline(
+        "meshlet_visibility_buffer_mesh_raster_shadow_view_unclipped_pipeline",
+        &visibility_buffer_raster_shadow_view_layout,
+        false,
+        true,
+    );
+    let mesh_raster_dispatch = mesh_raster.as_ref().map(|(_, dispatch)| {
+        pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some("meshlet_mesh_raster_dispatch_pipeline".into()),
+            layout: vec![resource_manager
+                .mesh_raster_dispatch_bind_group_layout
+                .clone()
+                .expect("made with the mesh shaders")],
+            immediate_size: 4,
+            shader: dispatch.clone(),
+            ..default()
+        })
+    });
     let fallback_raster = fallback.0.then(|| {
         let defs = || {
             vec![
@@ -378,7 +459,7 @@ pub fn init_meshlet_pipelines(
             )
         }),
 
-        visibility_buffer_hardware_raster: fallback_raster.unwrap_or_else(|| {
+        visibility_buffer_hardware_raster: fallback_raster.or(mesh_raster_main).unwrap_or_else(|| {
             pipeline_cache.queue_render_pipeline(
                 RenderPipelineDescriptor {
                     label: Some("meshlet_visibility_buffer_hardware_raster_pipeline".into()),
@@ -410,7 +491,7 @@ pub fn init_meshlet_pipelines(
             )
         }),
 
-        visibility_buffer_hardware_raster_shadow_view: pipeline_cache.queue_render_pipeline(
+        visibility_buffer_hardware_raster_shadow_view: mesh_raster_shadow_view.unwrap_or_else(|| pipeline_cache.queue_render_pipeline(
             RenderPipelineDescriptor {
                 label: Some(
                     "meshlet_visibility_buffer_hardware_raster_shadow_view_pipeline".into(),
@@ -434,9 +515,9 @@ pub fn init_meshlet_pipelines(
                 }),
                 ..default()
             },
-        ),
+        )),
 
-        visibility_buffer_hardware_raster_shadow_view_unclipped: pipeline_cache
+        visibility_buffer_hardware_raster_shadow_view_unclipped: mesh_raster_shadow_view_unclipped.unwrap_or_else(|| pipeline_cache
             .queue_render_pipeline(RenderPipelineDescriptor {
                 label: Some(
                     "meshlet_visibility_buffer_hardware_raster_shadow_view_unclipped_pipeline"
@@ -465,7 +546,7 @@ pub fn init_meshlet_pipelines(
                     ..default()
                 }),
                 ..default()
-            }),
+            })),
 
         resolve_depth: pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some("meshlet_resolve_depth_pipeline".into()),
@@ -561,11 +642,23 @@ pub fn init_meshlet_pipelines(
             })
         }),
 
+        mesh_raster_dispatch,
         meshlet_mesh_material,
     });
 }
 
 impl MeshletPipelines {
+    /// Tessera: the pipeline sizing the mesh-shader raster's grid: `Some(None)` without mesh shaders, `None` while
+    /// it is compiling.
+    pub fn mesh_raster_dispatch(world: &World) -> Option<Option<&ComputePipeline>> {
+        let pipeline_cache = world.get_resource::<PipelineCache>()?;
+        let pipeline = world.get_resource::<Self>()?;
+        match pipeline.mesh_raster_dispatch {
+            Some(id) => Some(Some(pipeline_cache.get_compute_pipeline(id)?)),
+            None => Some(None),
+        }
+    }
+
     pub fn get(
         world: &World,
     ) -> Option<(

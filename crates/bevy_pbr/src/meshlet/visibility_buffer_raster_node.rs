@@ -14,7 +14,7 @@ use bevy_render::{
     camera::ExtractedCamera,
     diagnostic::RecordDiagnostics,
     render_resource::*,
-    renderer::{RenderContext, ViewQuery},
+    renderer::{RenderContext, RenderDevice, ViewQuery},
     view::{ViewDepthStencilTexture, ViewUniformOffset},
 };
 
@@ -80,6 +80,14 @@ pub fn meshlet_visibility_buffer_raster(
     else {
         return;
     };
+    // Tessera: with mesh shaders, the pipeline sizing their grid and the grid's widest row (job 10)
+    let Some(mesh_raster_dispatch) = MeshletPipelines::mesh_raster_dispatch(world) else {
+        return;
+    };
+    let mesh_raster = mesh_raster_dispatch.map(|pipeline| {
+        let limits = world.resource::<RenderDevice>().limits();
+        (pipeline, limits.max_mesh_workgroups_per_dimension)
+    });
 
     // Tessera: the 32-bit fallback's main view rasterizes into its own targets (`fallback_targets`); its pipeline
     // slots hold 32-bit pipelines (`init_meshlet_pipelines`)
@@ -177,6 +185,9 @@ pub fn meshlet_visibility_buffer_raster(
         fallback,
         &main_hook_bins,
         sort.as_ref(),
+        mesh_raster.map(|(pipeline, width)| {
+            (pipeline, width, &meshlet_view_resources.visibility_buffer_mesh_raster_args)
+        }),
     );
     ctx.command_encoder().pop_debug_group();
 
@@ -220,6 +231,9 @@ pub fn meshlet_visibility_buffer_raster(
         fallback,
         &main_hook_bins,
         sort.as_ref(),
+        mesh_raster.map(|(pipeline, width)| {
+            (pipeline, width, &meshlet_view_resources.visibility_buffer_mesh_raster_args)
+        }),
     );
     ctx.command_encoder().pop_debug_group();
 
@@ -313,6 +327,9 @@ pub fn meshlet_visibility_buffer_raster(
             None,
             &shadow_hook_bins,
             sort.as_ref(),
+            mesh_raster.map(|(pipeline, width)| {
+                (pipeline, width, &meshlet_view_resources.visibility_buffer_mesh_raster_args)
+            }),
         );
         ctx.command_encoder().pop_debug_group();
 
@@ -356,6 +373,9 @@ pub fn meshlet_visibility_buffer_raster(
             None,
             &shadow_hook_bins,
             sort.as_ref(),
+            mesh_raster.map(|(pipeline, width)| {
+                (pipeline, width, &meshlet_view_resources.visibility_buffer_mesh_raster_args)
+            }),
         );
         ctx.command_encoder().pop_debug_group();
 
@@ -632,6 +652,7 @@ fn raster_pass(
     fallback: Option<&FallbackTargets>,
     hook_bins: &[HookBin],
     sort: Option<&BinSort>,
+    mesh_raster: Option<(&ComputePipeline, u32, &Buffer)>,
 ) {
     // Tessera: sort this pass's hardware clusters by raster bin, for the bins' draws (`raster_bins.wesl`); whenever
     // there are bins, as this also resets the counts `cull_clusters` keeps
@@ -701,6 +722,22 @@ fn raster_pass(
         }
     }
 
+    // Tessera: with mesh shaders, their grid for this pass's large clusters (`mesh_raster_dispatch.wesl`)
+    if let (Some((pipeline, width, _)), Some(bind_group)) =
+        (mesh_raster, &meshlet_view_bind_groups.mesh_raster_dispatch)
+    {
+        let mut pass = ctx
+            .command_encoder()
+            .begin_compute_pass(&ComputePassDescriptor {
+                label: Some("mesh_raster_dispatch"),
+                timestamp_writes: None,
+            });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.set_immediates(0, &width.to_le_bytes());
+        pass.dispatch_workgroups(1, 1, 1);
+    }
+
     // Tessera: in the 32-bit fallback the main view writes ids (`u32::MAX` where nothing is drawn), depth bits and
     // depth (cleared by the first pass, kept for the second) instead of atomics into the visibility buffer
     let target = |view, clear: f64| {
@@ -765,7 +802,11 @@ fn raster_pass(
         &meshlet_view_bind_groups.visibility_buffer_raster,
         &[view_offset.offset],
     );
-    hardware_pass.draw_indirect(visibility_buffer_hardware_raster_indirect_args, 0);
+    // Tessera: one mesh workgroup per large cluster with mesh shaders, otherwise 384 vertices each
+    match mesh_raster {
+        Some((_, _, args)) => hardware_pass.draw_mesh_tasks_indirect(args, 0),
+        None => hardware_pass.draw_indirect(visibility_buffer_hardware_raster_indirect_args, 0),
+    }
     // Tessera: each hook bin draws its own clusters (`raster_hooks.wesl`)
     for HookBin { bin, hardware: pipeline, material: material_bind_group, .. } in hook_bins {
         hardware_pass.set_render_pipeline(pipeline);

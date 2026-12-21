@@ -36,6 +36,12 @@ impl GpuCaps {
     pub fn virtual_geometry_fallback(&self) -> bool {
         self.features.contains(VIRTUAL_GEOMETRY_FALLBACK)
     }
+
+    /// The card has mesh shaders (Tessera job 10: `MeshletPlugin::mesh_shaders` on the tessera branch draws the large
+    /// clusters with them; the plugin also checks the limits).
+    pub fn mesh_shaders(&self) -> bool {
+        self.features.contains(WgpuFeatures::EXPERIMENTAL_MESH_SHADER)
+    }
 }
 
 /// What Tessera's 32-bit fallback asks of the card (crates/bevy_pbr meshlet/mod.rs, `fallback_wgpu_features`).
