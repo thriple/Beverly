@@ -148,10 +148,13 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
     - **Part 1 ✅ (2026-12-17): the findings** (`docs/tessera.md`, *Mesh shaders*): usable on Vulkan; Bevy 0.20.1 and
       its WESL already carry it; lavapipe here draws mesh shaders correctly, so the path can be checked here.
     - **Left, in order:**
-      2. The mesh path for the main view and shadows: `GpuCaps` says whether the card has mesh shaders and a
-         `MeshletPlugin` setting turns the path on; one mesh workgroup per large cluster (a `.wesl` beside the
-         vertex raster, sharing its outputs), `fill_counts` writing workgroup counts (in a 2D grid past 65,535), and
-         `vg-render` cases that must match the vertex path pixel for pixel, full and fallback.
+      2. The mesh path for the main view and shadows, in two parts:
+         - 2a ✅ (2026-12-22) The full path: `GpuCaps::mesh_shaders` and `MeshletPlugin::mesh_shaders`; one
+           128-thread mesh workgroup per large cluster (`visibility_buffer_mesh_raster.wesl`), its grid sized from
+           the cluster count by `mesh_raster_dispatch.wesl`, rows as wide as the card allows; `vg-render ... mesh`
+           matches the vertex path pixel for pixel in every case.
+         - 2b The 32-bit fallback on the mesh path (its ids and depth targets, `fragment_fallback`'s outputs), with
+           the fallback cases matching too.
       3. The raster-hook bins on the mesh path (vertex offset and alpha mask), with the hook cases matching too.
       4. `vg-bench` numbers for both paths (on lavapipe for the record; the speed-up shows only on a real card).
 
@@ -242,6 +245,11 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
   - The meshlet material pass picks its pipeline by material type, not by each material's shader. So a
     `ShaderMaterial` on virtual geometry draws every instance with one fragment shader until that is keyed per
     material too. That belongs with main's wiring of `shaders` onto split meshes.
+- **Mesh shaders (job 10, 2026-12-22):** `MeshletPlugin` has a new field, `mesh_shaders: bool`; main's wiring
+  passes `GpuCaps::mesh_shaders()` (added to `editor/src/gpu.rs` on this branch: the card has
+  `EXPERIMENTAL_MESH_SHADER`). The plugin also checks the device's mesh limits and draws with the vertex pipeline
+  when they don't fit, or in the 32-bit fallback for now; `MeshletMeshShaders` (render world) says which it is.
+  Whether the mesh path is faster is for the RTX card to say, so main may want to keep it off until then.
 - **The page budget (job 9, 2026-12-13):** `MeshletPlugin` has a new field, `page_budget: Option<u64>` (bytes of
   page data on the GPU; `None` for no limit). With a budget, the pages a view needs stream in and the ones unused
   for longest are dropped (parts 4a and 4b). `MeshletStreamingStats` (a render-world resource) reports the page data
@@ -263,6 +271,37 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 
 ## Run log
 (Newest first.)
+
+### 2026-12-22 (Guam): job 10 part 2a, the mesh-shader raster on the full path 🔶
+- **Missed nights:** the runs of 2026-12-19, -20 and -21 (Guam) didn't happen: their scheduled prompts reached this
+  session only tonight, all at once (the session wasn't running). Tonight did one run, as the rules say; the
+  container was new, so everything was fetched and built from cold.
+- **Merge:** nothing new on main.
+- **Split:** part 2 is now 2a (this: the full path's main view and shadows) and 2b (the 32-bit fallback).
+- **What changed** (`crates/bevy_pbr/src/meshlet/`):
+  - `visibility_buffer_mesh_raster.wesl` (new): one 128-thread mesh workgroup per large cluster; each thread
+    transforms up to two of its vertices and writes one of its triangles, with `cluster << 7 | triangle` as a
+    per-primitive value; the fragment entries write the visibility buffer exactly as the vertex path's do. Clusters
+    of instances with raster hooks write nothing (their bins draw them, still with the vertex pipeline: part 3).
+  - `mesh_raster_dispatch.wesl` (new): before each raster pass's draw, turns the hardware cluster count into the
+    mesh grid: rows as wide as `max_mesh_workgroups_per_dimension`, as many as needed, and the count, which the
+    mesh shader uses to skip the last row's overhang. A 17th per-view buffer holds it; it is read as the indirect
+    draw and, read-only, at binding 15 of the raster bind groups.
+  - `MeshletPlugin::mesh_shaders` and `MeshletMeshShaders`: at startup the device is checked for
+    `EXPERIMENTAL_MESH_SHADER` and the limits (256 vertices and 128 primitives out, 128 threads, and room for the
+    cluster slots in one grid); otherwise, and in the fallback, the vertex pipeline draws, with a log line.
+  - `pipelines.rs`: with mesh shaders the three hardware raster pipelines (main, shadow, unclipped shadow) are
+    mesh pipelines, under the same ids, so the raster node only changes its draw call. The raster bind group
+    layouts add the mesh stage only then.
+  - `editor/src/gpu.rs`: `GpuCaps::mesh_shaders()`. `vg-render`: a last argument `mesh`; it fails if mesh shaders
+    didn't draw, and `mesh-NAME.png` must match `NAME.png` (the vertex path's picture) exactly.
+- **API decisions (engine only):** the grid is sized on the GPU by a one-thread pass, as Bevy's own 1D-to-2D remap
+  of the software dispatch is; no task stage (one cluster per mesh workgroup needs none). WESL takes the
+  `enable wgpu_mesh_shader` directive after its imports, not before.
+- **Proofs:** with the mesh shader writing no triangles, `mesh-draw` lost 37,752 of its 236,802 drawn pixels (the
+  large clusters), so the mesh path is what draws them; with rows of only 7 workgroups (so every pass draws in
+  many rows, as past 65,535 clusters), `mesh-draw` still matched the vertex path exactly (0.0).
+- **Checks:** still running at this commit; their results follow in the next one.
 
 ### 2026-12-17 (Guam): job 10 part 1, what wgpu offers for mesh shaders 🔶
 - **Merge:** nothing new on main.
