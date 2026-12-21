@@ -301,7 +301,7 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 - **Proofs:** with the mesh shader writing no triangles, `mesh-draw` lost 37,752 of its 236,802 drawn pixels (the
   large clusters), so the mesh path is what draws them; with rows of only 7 workgroups (so every pass draws in
   many rows, as past 65,535 clusters), `mesh-draw` still matched the vertex path exactly (0.0).
-- **Checks:** still running at this commit; their results follow in the next one.
+- **Checks:** every vg-render case passes on the vertex path (20), on the mesh path (17; the 11 cases with a reference picture match it exactly and say the mesh shaders drew the large clusters; the six compared with an ordinary mesh stay within their limits) and on the fallback (17). The editor builds and tests with the feature off and on (128 tests each), tessera's crate tests 12, the fork's unit test 1, run-tests.sh 31 pass, 0 fail.
 
 ### 2026-12-17 (Guam): job 10 part 1, what wgpu offers for mesh shaders 🔶
 - **Merge:** nothing new on main.
