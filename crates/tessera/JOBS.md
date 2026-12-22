@@ -153,9 +153,10 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
            128-thread mesh workgroup per large cluster (`visibility_buffer_mesh_raster.wesl`), its grid sized from
            the cluster count by `mesh_raster_dispatch.wesl`, rows as wide as the card allows; `vg-render ... mesh`
            matches the vertex path pixel for pixel in every case.
-         - 2b The 32-bit fallback on the mesh path (its ids and depth targets, `fragment_fallback`'s outputs), with
-           the fallback cases matching too.
-      3. The raster-hook bins on the mesh path (vertex offset and alpha mask), with the hook cases matching too.
+         - 2b ✅ (2026-12-22) The 32-bit fallback on the mesh path (its ids and depth targets,
+           `fragment_fallback`'s outputs); the fallback cases match too.
+      3. ✅ (2026-12-22) The raster-hook bins on the mesh path (vertex offset and alpha mask); the hook cases match
+         too.
       4. `vg-bench` numbers for both paths (on lavapipe for the record; the speed-up shows only on a real card).
 
 **Waiting on interactive sessions or main** (don't start these):
@@ -248,8 +249,9 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 - **Mesh shaders (job 10, 2026-12-22):** `MeshletPlugin` has a new field, `mesh_shaders: bool`; main's wiring
   passes `GpuCaps::mesh_shaders()` (added to `editor/src/gpu.rs` on this branch: the card has
   `EXPERIMENTAL_MESH_SHADER`). The plugin also checks the device's mesh limits and draws with the vertex pipeline
-  when they don't fit, or in the 32-bit fallback for now; `MeshletMeshShaders` (render world) says which it is.
+  when they don't fit; `MeshletMeshShaders` (render world) says which it is.
   Whether the mesh path is faster is for the RTX card to say, so main may want to keep it off until then.
+  Raster hooks need nothing new from main: `MESHLET_RASTER_STAGE` carries its own mesh stage.
 - **The page budget (job 9, 2026-12-13):** `MeshletPlugin` has a new field, `page_budget: Option<u64>` (bytes of
   page data on the GPU; `None` for no limit). With a budget, the pages a view needs stream in and the ones unused
   for longest are dropped (parts 4a and 4b). `MeshletStreamingStats` (a render-world resource) reports the page data
@@ -271,6 +273,29 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 
 ## Run log
 (Newest first.)
+
+### 2026-12-22 (Guam, second run, asked for by the user): job 10 parts 2b and 3, the fallback and the hook bins 🔶
+- **Two parts in one run:** the user asked for the next two.
+- **Merge:** nothing new on main.
+- **Part 2b, the fallback** (`crates/bevy_pbr/src/meshlet/`): the main view's mesh pipeline gets the fallback's two
+  R32Uint targets, depth test and fragment entry (`fragment_fallback`), as the vertex path's; its shadow views were
+  already the same. The start-up check no longer turns mesh shaders off there.
+- **Part 3, the hook bins:**
+  - `MESHLET_RASTER_STAGE` has a mesh entry in place of its vertex one (`MESHLET_RASTER_MESH`): one workgroup per
+    cluster of the bin, the vertex offset once per vertex, the alpha mask per pixel as before.
+  - `raster_bins.wesl` writes each bin's draw arguments as a mesh grid (the first three words; the fourth stays the
+    bin's start), and each bin's start and count after the software ones, so the grid's overhang can be skipped. No
+    new buffers or bindings.
+  - `material.rs`: on a card with mesh shaders, a material's bindings that the vertex stage sees are visible to the
+    mesh stage too (Bevy leaves it out), so a vertex offset can read the material's settings.
+- **API decisions (engine only):** a hooks shader needs no change: the `enable` line sits in `raster_hooks.wesl`, and
+  WESL carries it into the shader the stage is appended to.
+- **Proofs:** with the hook bins' mesh stage given an empty bin, the fallback's `hooks`, `mask`, `reach`, `bins`,
+  `deferred` and `shadow` fail, and on the full path `moved` and `shadow` do (the other full-path hook cases have only
+  small clusters, which the software raster draws; the alpha mask in a full-path main view's mesh draw is so only
+  covered through the fallback's and the shadows'). With rows of 3 workgroups `hooks`, `bins` and `mask` still match
+  exactly on both. Without the material visibility, `reach` fails validation.
+- **Checks:** still running at this commit; their results follow in the next one.
 
 ### 2026-12-22 (Guam): job 10 part 2a, the mesh-shader raster on the full path 🔶
 - **Missed nights:** the runs of 2026-12-19, -20 and -21 (Guam) didn't happen: their scheduled prompts reached this
