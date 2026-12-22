@@ -29,10 +29,10 @@ struct DispatchArgs {
 @group(0) @binding(9) var<storage, read> software_args: DispatchArgs;
 @group(0) @binding(10) var<storage, read> software_cluster_count: u32;
 @group(0) @binding(11) var<storage, read_write> bin_software_dispatch: array<DispatchArgs>;
-@group(0) @binding(12) var<storage, read_write> bin_software_ranges: array<vec2<u32>>;
+@group(0) @binding(12) var<storage, read_write> bin_ranges: array<vec2<u32>>;
 @group(0) @binding(13) var<storage, read_write> hook_software_clusters: array<u32>;
 
-/// Where the software counts and cursors start (`MAX_RASTER_BINS` + 1, `raster_hooks.rs`).
+/// Where the software counts and cursors start, and the hardware ranges (`MAX_RASTER_BINS` + 1, `raster_hooks.rs`).
 const BIN_SLOTS: u32 = 256u;
 /// A bin's software dispatch is two-dimensional past this many clusters.
 const DISPATCH_ROW: u32 = 32768u;
@@ -46,6 +46,8 @@ fn software_count() -> u32 {
 struct Constants {
     rightmost_slot: u32,
     bins: u32,
+    /// With mesh shaders, the most mesh workgroups in a row of a draw's grid; otherwise 0
+    mesh_row: u32,
 }
 var<immediate> constants: Constants;
 
@@ -57,6 +59,11 @@ fn bin_offsets() {
         let count = bin_counts[bin];
         // 128 triangles' worth of vertices per cluster, as Bevy's hardware raster draw
         bin_args[bin] = DrawArgs(128u * 3u, count, 0u, offset);
+        if constants.mesh_row > 0u {
+            // a mesh draw reads the first three as its grid: a workgroup per cluster (as `mesh_raster_dispatch.wesl`)
+            bin_args[bin] = DrawArgs(min(count, constants.mesh_row), (count + constants.mesh_row - 1u) / constants.mesh_row, 1u, offset);
+        }
+        bin_ranges[BIN_SLOTS + bin] = vec2(offset, count);
         offset += count;
         bin_counts[bin] = 0u;
         atomicStore(&bin_cursors[bin], 0u);
@@ -64,7 +71,7 @@ fn bin_offsets() {
     var software_offset = 0u;
     for (var bin = 1u; bin <= constants.bins; bin++) {
         let count = bin_counts[BIN_SLOTS + bin];
-        bin_software_ranges[bin] = vec2(software_offset, count);
+        bin_ranges[bin] = vec2(software_offset, count);
         bin_software_dispatch[bin] = DispatchArgs(min(count, DISPATCH_ROW), (count + DISPATCH_ROW - 1u) / DISPATCH_ROW, 1u);
         software_offset += count;
         bin_counts[BIN_SLOTS + bin] = 0u;
@@ -91,7 +98,7 @@ fn bin_scatter(@builtin(global_invocation_id) global_id: vec3<u32>) {
         let slot = previous_counts[0] + global_id.x;
         let bin = instance_raster[raster_clusters[slot].instance_id].bin;
         if bin != 0u && bin <= constants.bins {
-            let index = bin_software_ranges[bin].x + atomicAdd(&bin_cursors[BIN_SLOTS + bin], 1u);
+            let index = bin_ranges[bin].x + atomicAdd(&bin_cursors[BIN_SLOTS + bin], 1u);
             hook_software_clusters[index] = slot;
         }
     }

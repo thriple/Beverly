@@ -257,7 +257,7 @@ struct MeshletInstanceRaster {
 @group(0) @binding(11) var<storage, read> meshlet_raster_instance_raster: array<MeshletInstanceRaster>;
 @group(0) @binding(12) var<storage, read> meshlet_hook_raster_clusters: array<u32>; // sorted by bin (`raster_bins.wesl`)
 @group(0) @binding(13) var<storage, read> meshlet_hook_software_clusters: array<u32>; // the software ones, the same way
-@group(0) @binding(14) var<storage, read> meshlet_hook_software_ranges: array<vec2<u32>>; // per bin: start, count
+@group(0) @binding(14) var<storage, read> meshlet_hook_ranges: array<vec2<u32>>; // per bin: start, count; the software ones, then (from 256) the hardware ones
 }
 
 // TODO: Load only twice, instead of 3x in cases where you load 3 indices per thread?

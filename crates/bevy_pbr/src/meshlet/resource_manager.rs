@@ -85,10 +85,10 @@ pub struct ResourceManager {
     /// Tessera: bound in its place for the scatter pass, which reads it as its indirect dispatch
     raster_bin_scatter_dispatch_stand_in: Buffer,
     pub(crate) hook_raster_clusters: Buffer,
-    /// Tessera: the same for the software rasterizer (job 8 part 5): each bin's dispatch and its (start, count) in
-    /// the software clusters' slots sorted by bin
+    /// Tessera: the same for the software rasterizer (job 8 part 5): each bin's dispatch, and its (start, count) in
+    /// the software clusters' slots sorted by bin, then every bin's in the hardware ones
     pub raster_bin_software_dispatch: Buffer,
-    pub(crate) raster_bin_software_ranges: Buffer,
+    pub(crate) raster_bin_ranges: Buffer,
     pub(crate) hook_software_clusters: Buffer,
     pub raster_bins_bind_group_layout: BindGroupLayoutDescriptor,
     /// Tessera: drawing with the 32-bit fallback ([`super::MeshletPlugin::fallback`]): the material passes read the
@@ -580,9 +580,9 @@ impl ResourceManager {
                 12 * bins,
                 BufferUsages::STORAGE | BufferUsages::INDIRECT,
             ),
-            raster_bin_software_ranges: buffer(
-                "meshlet_raster_bin_software_ranges",
-                8 * bins,
+            raster_bin_ranges: buffer(
+                "meshlet_raster_bin_ranges",
+                16 * bins,
                 BufferUsages::STORAGE,
             ),
             hook_software_clusters: buffer(
@@ -1542,7 +1542,7 @@ pub fn prepare_meshlet_view_bind_groups(
                 instance_manager.instance_raster.binding().unwrap(),
                 resource_manager.hook_raster_clusters.as_entire_binding(),
                 resource_manager.hook_software_clusters.as_entire_binding(),
-                resource_manager.raster_bin_software_ranges.as_entire_binding(),
+                resource_manager.raster_bin_ranges.as_entire_binding(),
                 view_resources
                     .visibility_buffer_mesh_raster_args
                     .as_entire_binding(),
@@ -1710,7 +1710,7 @@ pub fn prepare_meshlet_view_bind_groups(
                         .software_raster_cluster_count
                         .as_entire_binding(),
                     resource_manager.raster_bin_software_dispatch.as_entire_binding(),
-                    resource_manager.raster_bin_software_ranges.as_entire_binding(),
+                    resource_manager.raster_bin_ranges.as_entire_binding(),
                     resource_manager.hook_software_clusters.as_entire_binding(),
                 )),
             )

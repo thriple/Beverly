@@ -9,7 +9,7 @@ import package::meshlet::bindings::{
     meshlet_raster_clusters,
     meshlet_hook_raster_clusters,
     meshlet_hook_software_clusters,
-    meshlet_hook_software_ranges,
+    meshlet_hook_ranges,
     meshlet_raster_vertex_normals,
     meshlet_raster_vertex_uvs,
     meshlet_raster_instance_raster,
@@ -24,6 +24,10 @@ import bevy_render::maths::{affine3_to_square, mat2x4_f32_to_mat3x3_unpack};
 import bevy_render::utils::octahedral_decode_signed;
 import package::render::view_transformations::ndc_to_uv;
 
+// carried into the shader the stage is appended to
+@if(MESHLET_RASTER_MESH)
+enable wgpu_mesh_shader;
+
 /// One vertex of this bin's clusters, before the vertex offset; `drawn` is false for another bin's cluster or a
 /// triangle past the cluster's end.
 struct HookVertex {
@@ -36,7 +40,10 @@ struct HookVertex {
 
 struct HookOutput {
     @builtin(position) position: vec4<f32>,
+    @if(!MESHLET_RASTER_MESH)
     @location(0) @interpolate(flat) packed_ids: u32,
+    @if(MESHLET_RASTER_MESH)
+    @per_primitive @location(0) @interpolate(flat) packed_ids: u32,
     @location(1) world_position: vec3<f32>,
     @location(2) uv: vec2<f32>,
 }
@@ -87,6 +94,64 @@ fn hook_output(v: HookVertex) -> HookOutput {
     return out;
 }
 
+// ---- The mesh stage of a hook bin (job 10 part 3), in place of its vertex stage: one workgroup per cluster, as
+// `visibility_buffer_mesh_raster.wesl`; the stage moves each vertex between the steps.
+
+@if(MESHLET_RASTER_MESH)
+struct HookMeshVertex {
+    @builtin(position) position: vec4<f32>,
+    @location(1) world_position: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+}
+
+@if(MESHLET_RASTER_MESH)
+struct HookMeshPrimitive {
+    @builtin(triangle_indices) indices: vec3<u32>,
+    @per_primitive @location(0) @interpolate(flat) packed_ids: u32,
+}
+
+@if(MESHLET_RASTER_MESH)
+struct HookMeshOutput {
+    @builtin(vertices) vertices: array<HookMeshVertex, 256>,
+    @builtin(primitives) primitives: array<HookMeshPrimitive, 128>,
+    @builtin(vertex_count) vertex_count: u32,
+    @builtin(primitive_count) primitive_count: u32,
+}
+
+/// The bin's cluster for a mesh workgroup (not found past its last: the grid's last row can run over), and how much of
+/// it there is to draw.
+@if(MESHLET_RASTER_MESH)
+struct HookMeshCluster {
+    cluster: HookSwCluster,
+    vertex_count: u32,
+    triangle_count: u32,
+}
+
+@if(MESHLET_RASTER_MESH)
+fn hook_mesh_cluster(group: vec3<u32>) -> HookMeshCluster {
+    // the hardware ranges come after the software ones (`BIN_SLOTS`, `raster_bins.wesl`)
+    let range = meshlet_hook_ranges[256u + constants::MESHLET_RASTER_BIN];
+    let index = group.y * constants::MESHLET_MESH_ROW + group.x;
+    if index >= range.y { return HookMeshCluster(HookSwCluster(0u, false), 0u, 0u); }
+    let slot = meshlet_hook_raster_clusters[range.x + index];
+    var meshlet = meshlets[meshlet_raster_clusters[slot].offset];
+    return HookMeshCluster(HookSwCluster(slot, true), get_meshlet_vertex_count(&meshlet), get_meshlet_triangle_count(&meshlet));
+}
+
+@if(MESHLET_RASTER_MESH)
+fn hook_mesh_vertex(v: HookVertex) -> HookMeshVertex {
+    return HookMeshVertex(view.clip_from_world * vec4(v.world, 1.0), v.world, v.uv);
+}
+
+@if(MESHLET_RASTER_MESH)
+fn hook_mesh_primitive(cluster: HookSwCluster, triangle_id: u32) -> HookMeshPrimitive {
+    let index_id = meshlets[meshlet_raster_clusters[cluster.slot].offset].start_index_id + triangle_id * 3u;
+    return HookMeshPrimitive(
+        vec3(get_meshlet_vertex_id(index_id), get_meshlet_vertex_id(index_id + 1u), get_meshlet_vertex_id(index_id + 2u)),
+        (cluster.slot << 7u) | triangle_id,
+    );
+}
+
 // ---- The software rasterizer of a hook bin (job 8 part 5): one workgroup per cluster, as Bevy's
 // (`visibility_buffer_software_raster.wesl`), with the same fixed-point edge test and top-left rule, over each
 // triangle's bounding box (its clusters are at most 64 pixels across); the stage runs the hooks between the steps.
@@ -105,7 +170,7 @@ struct HookSwCluster {
 }
 
 fn hook_sw_cluster(index: u32) -> HookSwCluster {
-    let range = meshlet_hook_software_ranges[constants::MESHLET_RASTER_BIN];
+    let range = meshlet_hook_ranges[constants::MESHLET_RASTER_BIN];
     if index >= range.y { return HookSwCluster(0u, false); }
     return HookSwCluster(meshlet_hook_software_clusters[range.x + index], true);
 }

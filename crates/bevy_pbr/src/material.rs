@@ -41,7 +41,7 @@ use bevy_render::erased_render_asset::{
     ErasedRenderAsset, ErasedRenderAssetPlugin, ErasedRenderAssets, PrepareAssetError,
 };
 use bevy_render::material_bind_groups::{
-    material_uses_bindless_resources, FallbackBuffer, MaterialBindGroupAllocators,
+    material_uses_bindless_resources, FallbackBuffer, MaterialBindGroupAllocator, MaterialBindGroupAllocators,
     MaterialBindingId, RenderMaterialBindings,
 };
 use bevy_render::render_asset::{prepare_assets, RenderAssets};
@@ -493,7 +493,38 @@ fn add_material_bind_group_allocator<M: Material>(
     render_device: Res<RenderDevice>,
     mut bind_group_allocators: ResMut<MaterialBindGroupAllocators>,
 ) {
-    bind_group_allocators.add::<M>(&render_device);
+    // Tessera: as `MaterialBindGroupAllocators::add`, with the layout below
+    bind_group_allocators.insert(
+        TypeId::of::<M>(),
+        MaterialBindGroupAllocator::new(
+            &render_device,
+            M::label(),
+            material_uses_bindless_resources::<M>(&render_device)
+                .then(|| M::bindless_descriptor())
+                .flatten(),
+            material_bind_group_layout::<M>(&render_device),
+            M::bindless_slot_count(),
+        ),
+    );
+}
+
+/// Tessera: a material's bind group layout; on a card with mesh shaders, what its vertex stage sees its mesh stage sees
+/// too, so a raster hook that reads the material also runs there (`meshlet/raster_hooks.rs`).
+fn material_bind_group_layout<M: Material>(render_device: &RenderDevice) -> BindGroupLayoutDescriptor {
+    #[cfg_attr(not(feature = "meshlet"), expect(unused_mut, reason = "only changed for meshlets"))]
+    let mut layout = M::bind_group_layout_descriptor(render_device);
+    #[cfg(feature = "meshlet")]
+    if render_device
+        .features()
+        .contains(meshlet::MeshletPlugin::mesh_shader_wgpu_features())
+    {
+        for entry in &mut layout.entries {
+            if entry.visibility.contains(ShaderStages::VERTEX) {
+                entry.visibility |= ShaderStages::MESH;
+            }
+        }
+    }
+    layout
 }
 
 /// A key uniquely identifying a specialized [`MaterialPipeline`].
@@ -1697,7 +1728,7 @@ where
             material_param,
         ): &mut SystemParamItem<Self::Param>,
     ) -> Result<Self::ErasedAsset, PrepareAssetError<Self::SourceAsset>> {
-        let material_layout = M::bind_group_layout_descriptor(render_device);
+        let material_layout = material_bind_group_layout::<M>(render_device);
 
         let binding = render_material_bindings.prepare_material(
             &material,

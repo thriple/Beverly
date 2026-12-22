@@ -10,11 +10,14 @@
 //! part 2: the main view, the 32-bit fallback and shadow views). A material whose hooks move vertices also gets its
 //! own main-pass material pipeline that shades the moved surface (part 3; not the prepasses yet). The software
 //! rasterizer doesn't run hooks (part 4).
-use super::{instance_manager::InstanceManager, resource_manager::ResourceManager, MeshletFallback};
+use super::{
+    instance_manager::InstanceManager, resource_manager::ResourceManager, MeshletFallback, MeshletMeshShaders,
+};
 use crate::{Material, PreparedMaterial};
 use bevy_asset::{load_embedded_asset, AssetId, AssetServer, Assets, Handle, UntypedAssetId};
 use bevy_ecs::system::{Local, Res, ResMut};
 use bevy_ecs::{change_detection::DetectChanges, resource::Resource};
+use bevy_material::descriptor::{MeshPipelineDescriptor, MeshState};
 use bevy_platform::collections::HashMap;
 use bevy_render::{
     erased_render_asset::ErasedRenderAssets,
@@ -25,6 +28,7 @@ use bevy_render::{
         DepthBiasState, DepthStencilState, FragmentState, PipelineCache, RenderPipelineDescriptor,
         ShaderType, StencilState, TextureFormat, VertexState,
     },
+    renderer::RenderDevice,
     Extract,
 };
 use bevy_shader::{Shader, ShaderDefVal};
@@ -50,7 +54,7 @@ import bevy_pbr::{prepass::io as meshlet_prepass_io, deferred::functions as mesh
 /// only the meshlet hook raster pipelines set, so the shader's other pipelines don't see them.
 pub const MESHLET_RASTER_STAGE: &str = "
 // ---- Tessera: the raster stage on virtual geometry ----
-@if(MESHLET_RASTER_HOOKS)
+@if(MESHLET_RASTER_HOOKS && !MESHLET_RASTER_MESH)
 @vertex
 fn meshlet_raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_index) vertex_index: u32) -> bevy_pbr::meshlet::raster_hooks::HookOutput {
     var v = bevy_pbr::meshlet::raster_hooks::hook_vertex(instance_index, vertex_index);
@@ -58,6 +62,31 @@ fn meshlet_raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(
     if v.drawn { v.world += vertex_offset(v.world, v.normal, v.uv); }
 }
     return bevy_pbr::meshlet::raster_hooks::hook_output(v);
+}
+
+// The bin's mesh stage (`MESHLET_RASTER_MESH`), in place of the vertex stage above: one workgroup per large cluster.
+@if(MESHLET_RASTER_HOOKS && MESHLET_RASTER_MESH)
+var<workgroup> meshlet_raster_mesh_output: bevy_pbr::meshlet::raster_hooks::HookMeshOutput;
+
+@if(MESHLET_RASTER_HOOKS && MESHLET_RASTER_MESH)
+@mesh(meshlet_raster_mesh_output)
+@workgroup_size(128)
+fn meshlet_raster_mesh(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) thread: u32) {
+    let c = bevy_pbr::meshlet::raster_hooks::hook_mesh_cluster(group);
+    if thread == 0u {
+        meshlet_raster_mesh_output.vertex_count = c.vertex_count;
+        meshlet_raster_mesh_output.primitive_count = c.triangle_count;
+    }
+    for (var i = thread; i < c.vertex_count; i += 128u) {
+        var v = bevy_pbr::meshlet::raster_hooks::hook_sw_vertex(c.cluster, i);
+@if(MESHLET_VERTEX_OFFSET) {
+        v.world += vertex_offset(v.world, v.normal, v.uv);
+}
+        meshlet_raster_mesh_output.vertices[i] = bevy_pbr::meshlet::raster_hooks::hook_mesh_vertex(v);
+    }
+    if thread < c.triangle_count {
+        meshlet_raster_mesh_output.primitives[thread] = bevy_pbr::meshlet::raster_hooks::hook_mesh_primitive(c.cluster, thread);
+    }
 }
 
 @if(MESHLET_RASTER_HOOKS && !MESHLET_FALLBACK)
@@ -321,6 +350,7 @@ pub(crate) fn prepare_meshlet_raster_hook_pipelines(
     allocators: Res<MaterialBindGroupAllocators>,
     resource_manager: Res<ResourceManager>,
     fallback: Res<MeshletFallback>,
+    (mesh_shaders, render_device): (Res<MeshletMeshShaders>, Res<RenderDevice>),
     pipeline_cache: Res<PipelineCache>,
     mut cache: Local<
         HashMap<
@@ -331,6 +361,10 @@ pub(crate) fn prepare_meshlet_raster_hook_pipelines(
     asset_server: Res<AssetServer>,
     mut bins: ResMut<MeshletRasterHookBins>,
 ) {
+    // with mesh shaders, the most mesh workgroups in a row of a draw's grid
+    let mesh_row = mesh_shaders
+        .0
+        .then(|| render_device.limits().max_mesh_workgroups_per_dimension);
     bins.bins.clear();
     bins.bin_count = instance_manager.raster_bins.materials().len() as u32;
     if bins.sort.is_none() {
@@ -339,7 +373,7 @@ pub(crate) fn prepare_meshlet_raster_hook_pipelines(
             pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
                 label: Some(format!("meshlet_raster_{entry}_pipeline").into()),
                 layout: vec![resource_manager.raster_bins_bind_group_layout.clone()],
-                immediate_size: 8,
+                immediate_size: 12,
                 shader: shader.clone(),
                 entry_point: Some(entry.into()),
                 ..default()
@@ -374,14 +408,20 @@ pub(crate) fn prepare_meshlet_raster_hook_pipelines(
         );
         let (pipelines, software) = *cache.entry(key).or_insert_with(|| {
             let hardware = [HookView::Main, HookView::Shadow, HookView::ShadowUnclipped].map(|view| {
-                pipeline_cache.queue_render_pipeline(hook_raster_pipeline(
+                let pipeline = hook_raster_pipeline(
                     material_hooks,
                     bin,
                     view,
                     fallback.0,
+                    mesh_row,
                     &resource_manager,
                     material_layout.clone(),
-                ))
+                );
+                if mesh_row.is_some() {
+                    pipeline_cache.queue_mesh_pipeline(hook_mesh_pipeline(pipeline))
+                } else {
+                    pipeline_cache.queue_render_pipeline(pipeline)
+                }
             });
             // the 32-bit fallback has no software rasterizer
             let software = (!fallback.0).then(|| {
@@ -445,6 +485,25 @@ fn hook_software_raster_pipeline(
     }
 }
 
+/// The hook bin's pipeline with its mesh stage in place of the vertex stage (its shader defs already say so).
+fn hook_mesh_pipeline(pipeline: RenderPipelineDescriptor) -> MeshPipelineDescriptor {
+    MeshPipelineDescriptor {
+        label: Some("meshlet_visibility_buffer_mesh_raster_hooks_pipeline".into()),
+        layout: pipeline.layout,
+        immediate_size: pipeline.immediate_size,
+        mesh: MeshState {
+            shader: pipeline.vertex.shader,
+            shader_defs: pipeline.vertex.shader_defs,
+            entry_point: Some("meshlet_raster_mesh".into()),
+            constants: vec![],
+        },
+        primitive: pipeline.primitive,
+        depth_stencil: pipeline.depth_stencil,
+        fragment: pipeline.fragment,
+        ..default()
+    }
+}
+
 /// A hook bin's hardware raster pipeline for one kind of view: as Bevy's (in the 32-bit fallback's main view, as the
 /// fallback's), with the hooks shader's raster stage and the material at group 1.
 fn hook_raster_pipeline(
@@ -452,6 +511,7 @@ fn hook_raster_pipeline(
     bin: u32,
     view: HookView,
     fallback: bool,
+    mesh_row: Option<u32>,
     resource_manager: &ResourceManager,
     material_layout: bevy_render::render_resource::BindGroupLayoutDescriptor,
 ) -> RenderPipelineDescriptor {
@@ -471,6 +531,10 @@ fn hook_raster_pipeline(
     }
     if fallback {
         defs.push("MESHLET_FALLBACK".into());
+    }
+    if let Some(mesh_row) = mesh_row {
+        defs.push("MESHLET_RASTER_MESH".into());
+        defs.push(ShaderDefVal::UInt("MESHLET_MESH_ROW".into(), mesh_row));
     }
     if hooks.vertex_offset.is_some() {
         defs.push("MESHLET_VERTEX_OFFSET".into());

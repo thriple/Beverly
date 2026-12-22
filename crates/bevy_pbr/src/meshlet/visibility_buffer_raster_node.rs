@@ -663,7 +663,8 @@ fn raster_pass(
                 label: Some("raster_bins"),
                 timestamp_writes: None,
             });
-        let immediates = [raster_cluster_rightmost_slot, sort.bin_count];
+        let mesh_row = mesh_raster.map_or(0, |(_, width, _)| width);
+        let immediates = [raster_cluster_rightmost_slot, sort.bin_count, mesh_row];
         for (pipeline, indirect) in [(sort.offsets, false), (sort.scatter, true)] {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &meshlet_view_bind_groups.raster_bins[indirect as usize], &[]);
@@ -818,7 +819,12 @@ fn raster_pass(
         );
         hardware_pass.set_bind_group(1, material_bind_group, &[]);
         if let Some(sort) = sort {
-            hardware_pass.draw_indirect(sort.draw_args, *bin as u64 * 16);
+            let args = *bin as u64 * 16;
+            if mesh_raster.is_some() {
+                hardware_pass.draw_mesh_tasks_indirect(sort.draw_args, args);
+            } else {
+                hardware_pass.draw_indirect(sort.draw_args, args);
+            }
         }
     }
     drop(hardware_pass);
