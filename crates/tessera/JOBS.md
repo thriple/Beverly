@@ -295,7 +295,10 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
   small clusters, which the software raster draws; the alpha mask in a full-path main view's mesh draw is so only
   covered through the fallback's and the shadows'). With rows of 3 workgroups `hooks`, `bins` and `mask` still match
   exactly on both. Without the material visibility, `reach` fails validation.
-- **Checks:** still running at this commit; their results follow in the next one.
+- **Checks:** all 71 `vg-render` cases pass: 20 on the full path, 17 in the fallback, and those 17 again on each with
+  mesh shaders. Where there is a vertex-path picture to compare with, the mesh-shader one matches it exactly. The only
+  errors logged are the messages `msaa` and `device` are there to cause. The editor builds with the feature on and off,
+  128 tests each way; Tessera's 12, the fork's 1 and all 31 test projects pass. All on the software card, no real GPU.
 
 ### 2026-12-22 (Guam): job 10 part 2a, the mesh-shader raster on the full path 🔶
 - **Missed nights:** the runs of 2026-12-19, -20 and -21 (Guam) didn't happen: their scheduled prompts reached this
