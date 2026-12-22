@@ -142,12 +142,12 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
      5. ✅ (2026-12-16) Memory report against `cluster_buffer_slots` (`MeshletStreamingStats`: page data, the
         meshes' always-resident data, the cluster-slot buffers), `vg-render evict` also checks the view is drawn
         coarser first while its pages stream in, and `vg-bench COUNT BUDGET` numbers.
-10. 🔶 **Mesh shaders.**
+10. ✅ **Mesh shaders.** (2026-12-17 to 2026-12-22)
     - Find out what wgpu 30 offers (`EXPERIMENTAL_MESH_SHADER` or the current name) on Vulkan and DX12, and write it up.
     - If usable, add a mesh-shader hardware raster path chosen by `GpuCaps`; otherwise ⏸ with the findings.
     - **Part 1 ✅ (2026-12-17): the findings** (`docs/tessera.md`, *Mesh shaders*): usable on Vulkan; Bevy 0.20.1 and
       its WESL already carry it; lavapipe here draws mesh shaders correctly, so the path can be checked here.
-    - **Left, in order:**
+    - **The other parts:**
       2. The mesh path for the main view and shadows, in two parts:
          - 2a ✅ (2026-12-22) The full path: `GpuCaps::mesh_shaders` and `MeshletPlugin::mesh_shaders`; one
            128-thread mesh workgroup per large cluster (`visibility_buffer_mesh_raster.wesl`), its grid sized from
@@ -157,7 +157,8 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
            `fragment_fallback`'s outputs); the fallback cases match too.
       3. ✅ (2026-12-22) The raster-hook bins on the mesh path (vertex offset and alpha mask); the hook cases match
          too.
-      4. `vg-bench` numbers for both paths (on lavapipe for the record; the speed-up shows only on a real card).
+      4. ✅ (2026-12-22) `vg-bench` numbers for both paths (`vg-bench COUNT [fallback] [mesh]`): on lavapipe the mesh
+         path is slower; whether it is faster on a real card is still to be measured.
 
 **Waiting on interactive sessions or main** (don't start these):
 - Wiring into the editor's cameras (the SMAA swap and `GpuCaps` are built on main).
@@ -250,7 +251,10 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
   passes `GpuCaps::mesh_shaders()` (added to `editor/src/gpu.rs` on this branch: the card has
   `EXPERIMENTAL_MESH_SHADER`). The plugin also checks the device's mesh limits and draws with the vertex pipeline
   when they don't fit; `MeshletMeshShaders` (render world) says which it is.
-  Whether the mesh path is faster is for the RTX card to say, so main may want to keep it off until then.
+  Whether the mesh path is faster is for the RTX card to say (`vg-bench 10000` against `vg-bench 10000 mesh`, columns
+  GPU camera and GPU shadows), so main may want to keep it off until then; on lavapipe it is slower.
+  `cluster_buffer_slots` must stay at least one row of the mesh grid (65,535 on lavapipe) below the card's
+  `max_mesh_workgroup_total_count` (2^22 there), or the vertex pipeline draws, with only a log line: 1<<22 is too many.
   Raster hooks need nothing new from main: `MESHLET_RASTER_STAGE` carries its own mesh stage.
 - **The page budget (job 9, 2026-12-13):** `MeshletPlugin` has a new field, `page_budget: Option<u64>` (bytes of
   page data on the GPU; `None` for no limit). With a budget, the pages a view needs stream in and the ones unused
@@ -273,6 +277,30 @@ Main's roadmap changed shape: every unbuilt feature has a `stage` (the build lad
 
 ## Run log
 (Newest first.)
+
+### 2026-12-22 (Guam, third run, asked for by the user): job 10 part 4, speed numbers for both paths ✅ (job 10 done)
+- **What changed:** only `vg-bench` (`editor/src/bin/vg-bench.rs`):
+  - `fallback` and `mesh` arguments; it fails if mesh shaders were asked for and not used.
+  - Two columns with the card's own time (`RenderDiagnosticsPlugin`) for culling and rasterizing the camera's view and
+    the sun's four shadow views, and a fourth phase, `close up`, with the camera among the copies (large clusters).
+  - Pipelines compile before measuring. 1920x1080 with 2048 shadow maps on a real card; 640x360 with 512 on a software
+    one, where a full-size frame takes most of a second. So the frame times don't compare with earlier entries'.
+- **Found:** the first `mesh` runs drew with the vertex pipeline: 1<<22 cluster slots leave no room for the grid's last
+  row under the card's 2^22 workgroups a draw. The benchmark now has 65,536 fewer; see *Wiring main needs*.
+- **Numbers** (`vg-bench 1000`, lavapipe, ms of card time per frame, the median of three alternating rounds):
+
+  | | camera, vertex | camera, mesh | shadows, vertex | shadows, mesh |
+  |---|---|---|---|---|
+  | full path, static | 21.2 | 21.1 | 122.4 | 156.1 |
+  | full path, close up | 30.9 | 34.2 | 92.0 | 92.0 |
+  | fallback, static | 48.0 | 68.0 | 118.9 | 150.2 |
+  | fallback, close up | 18.9 | 24.7 | 129.2 | 164.7 |
+
+  On lavapipe the mesh path is never faster, and up to about 40% slower. It draws on the processor, so this says
+  nothing about a real card. The meshlet systems' CPU time is the same both ways (0.6 to 0.8 ms).
+- **Only the RTX card can show:** whether the mesh path is faster, and so whether main turns it on.
+- **Checks:** `vg-bench` builds and all 12 runs exit 0, the mesh ones with mesh shaders in use. Nothing else changed
+  since the second run's checks, so those weren't repeated.
 
 ### 2026-12-22 (Guam, second run, asked for by the user): job 10 parts 2b and 3, the fallback and the hook bins 🔶
 - **Two parts in one run:** the user asked for the next two.
