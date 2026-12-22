@@ -143,8 +143,8 @@ pub struct MeshletPlugin {
     pub page_budget: Option<u64>,
     /// Tessera: draw the large clusters with mesh shaders (one mesh workgroup per cluster) instead of the vertex
     /// pipeline, when the card has them (Beverly: `GpuCaps::mesh_shaders`). The render device is checked for
-    /// [`MeshletPlugin::mesh_shader_wgpu_features`] and the limits a cluster needs; without them, or in the 32-bit
-    /// fallback (for now), the vertex pipeline draws them. [`MeshletMeshShaders`] says which it is.
+    /// [`MeshletPlugin::mesh_shader_wgpu_features`] and the limits a cluster needs; without them the
+    /// vertex pipeline draws them. The 32-bit fallback can use them too. [`MeshletMeshShaders`] says which it is.
     pub mesh_shaders: bool,
 }
 
@@ -388,8 +388,7 @@ fn check_meshlet_features(
     }
 
     // Tessera: the mesh-shader raster draws a cluster (up to 256 vertices and 128 triangles) per 128-thread
-    // workgroup, and a pass's clusters in one grid: it needs the feature and those limits, and isn't in the
-    // fallback yet
+    // workgroup, and a pass's clusters in one grid: it needs the feature and those limits
     if mesh_shaders.0 {
         let limits = render_device.limits();
         let fits = limits.max_mesh_output_vertices >= 256
@@ -399,9 +398,9 @@ fn check_meshlet_features(
             && limits.max_mesh_workgroups_per_dimension > 0
             && cluster_buffer_slots as u64 + limits.max_mesh_workgroups_per_dimension as u64
                 <= limits.max_mesh_workgroup_total_count as u64;
-        mesh_shaders.0 = !fallback.0 && features.contains(MeshletPlugin::mesh_shader_wgpu_features()) && fits;
+        mesh_shaders.0 = features.contains(MeshletPlugin::mesh_shader_wgpu_features()) && fits;
         if !mesh_shaders.0 {
-            info!("MeshletPlugin: drawing large clusters with the vertex pipeline (no mesh shaders: fallback {}, feature {}, limits fit {fits}).", fallback.0, features.contains(MeshletPlugin::mesh_shader_wgpu_features()));
+            info!("MeshletPlugin: drawing large clusters with the vertex pipeline (no mesh shaders: feature {}, limits fit {fits}).", features.contains(MeshletPlugin::mesh_shader_wgpu_features()));
         }
     }
 }

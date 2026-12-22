@@ -98,12 +98,25 @@ struct PrimitiveInput {
     @per_primitive @location(0) @interpolate(flat) packed_ids: u32,
 }
 
-@if(MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT)
+@if(MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT && !MESHLET_FALLBACK)
 @fragment
 fn fragment(@builtin(position) position: vec4<f32>, primitive: PrimitiveInput) {
     let depth = bitcast<u32>(position.z);
     let visibility = (u64(depth) << 32u) | u64(primitive.packed_ids);
     textureAtomicMax(meshlet_visibility_buffer, vec2<u32>(position.xy), visibility);
+}
+
+// the 32-bit fallback's main view, as `visibility_buffer_hardware_raster.wesl`'s
+@if(MESHLET_FALLBACK)
+struct FallbackOutput {
+    @location(0) packed_ids: u32,
+    @location(1) depth: u32,
+}
+
+@if(MESHLET_FALLBACK)
+@fragment
+fn fragment_fallback(@builtin(position) position: vec4<f32>, primitive: PrimitiveInput) -> FallbackOutput {
+    return FallbackOutput(primitive.packed_ids, bitcast<u32>(position.z));
 }
 
 @if(!MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT)

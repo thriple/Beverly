@@ -159,6 +159,23 @@ pub fn init_meshlet_pipelines(
             load_embedded_asset!(asset_server.as_ref(), "mesh_raster_dispatch.wesl"),
         )
     });
+    let fallback_depth_stencil = || DepthStencilState {
+        format: TextureFormat::Depth32Float,
+        depth_write_enabled: Some(true),
+        depth_compare: Some(CompareFunction::Greater),
+        stencil: StencilState::default(),
+        bias: DepthBiasState::default(),
+    };
+    let fallback_targets = || {
+        vec![
+            Some(ColorTargetState {
+                format: TextureFormat::R32Uint,
+                blend: None,
+                write_mask: ColorWrites::ALL,
+            });
+            2
+        ]
+    };
     let mesh_pipeline = |label: &'static str,
                          layout: &BindGroupLayoutDescriptor,
                          output: bool,
@@ -168,6 +185,11 @@ pub fn init_meshlet_pipelines(
         let mut shader_defs: Vec<ShaderDefVal> = vec!["MESHLET_VISIBILITY_BUFFER_RASTER_PASS".into()];
         if output {
             shader_defs.push("MESHLET_VISIBILITY_BUFFER_RASTER_PASS_OUTPUT".into());
+        }
+        // the 32-bit fallback's main view has its own targets and depth test
+        let fallback = fallback.0 && output;
+        if fallback {
+            shader_defs.push("MESHLET_FALLBACK".into());
         }
         Some(pipeline_cache.queue_mesh_pipeline(MeshPipelineDescriptor {
             label: Some(label.into()),
@@ -186,14 +208,17 @@ pub fn init_meshlet_pipelines(
             fragment: Some(FragmentState {
                 shader: shader.clone(),
                 shader_defs,
-                entry_point: Some("fragment".into()),
-                targets: vec![Some(ColorTargetState {
-                    format: TextureFormat::R8Uint,
-                    blend: None,
-                    write_mask: ColorWrites::empty(),
-                })],
+                entry_point: Some(if fallback { "fragment_fallback" } else { "fragment" }.into()),
+                targets: if fallback { fallback_targets() } else {
+                    vec![Some(ColorTargetState {
+                        format: TextureFormat::R8Uint,
+                        blend: None,
+                        write_mask: ColorWrites::empty(),
+                    })]
+                },
                 constants: vec![],
             }),
+            depth_stencil: fallback.then(fallback_depth_stencil),
             ..default()
         }))
     };
@@ -227,7 +252,7 @@ pub fn init_meshlet_pipelines(
             ..default()
         })
     });
-    let fallback_raster = fallback.0.then(|| {
+    let fallback_raster = (fallback.0 && mesh_raster_main.is_none()).then(|| {
         let defs = || {
             vec![
                 "MESHLET_VISIBILITY_BUFFER_RASTER_PASS".into(),
@@ -244,25 +269,12 @@ pub fn init_meshlet_pipelines(
                 shader_defs: defs(),
                 ..default()
             },
-            depth_stencil: Some(DepthStencilState {
-                format: TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(CompareFunction::Greater),
-                stencil: StencilState::default(),
-                bias: DepthBiasState::default(),
-            }),
+            depth_stencil: Some(fallback_depth_stencil()),
             fragment: Some(FragmentState {
                 shader: visibility_buffer_hardware_raster.clone(),
                 shader_defs: defs(),
                 entry_point: Some("fragment_fallback".into()),
-                targets: vec![
-                    Some(ColorTargetState {
-                        format: TextureFormat::R32Uint,
-                        blend: None,
-                        write_mask: ColorWrites::ALL,
-                    });
-                    2
-                ],
+                targets: fallback_targets(),
                 constants: vec![],
             }),
             ..default()
