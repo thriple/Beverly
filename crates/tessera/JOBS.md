@@ -163,8 +163,9 @@ Each night a scheduled run starts a fresh session. It does **one** job from the 
 **Waiting on interactive sessions or main** (don't start these):
 - Wiring into the editor's cameras (the SMAA swap and `GpuCaps` are built on main).
 - Drawing imported models through split meshes (`models-split` is built on main; the wiring is an interactive job).
-- Beverly's paint layers inside the material pass (`shaders` is not built on main yet).
-- Bake status in Assets and the LOD drawer.
+- Beverly's paint layers inside the material pass (`shaders` is built on main; this part was left to Tessera, user,
+  2026-11-25).
+- Bake status in Assets and the LOD drawer (the drawer comes with main's `lod`, still planned).
 - Anything only the user's RTX card can show.
 
 ## Roadmap links (review of 2026-11-20)
